@@ -94,12 +94,16 @@ def _lunacek_bi_rastrigin(Y, shift, rotation, xp):
 
     R = Z @ rotation.T if rotation is not None else Z
 
-    return xp.minimum(first, second) + 10.0 * (n - xp.sum(xp.cos(2.0 * math.pi * R), axis=1))
+    return xp.minimum(first, second) + 10.0 * (
+        n - xp.sum(xp.cos(2.0 * math.pi * R), axis=1)
+    )
 
 
 def _segment(function: Callable, rate: float = 1.0, offset: float = 0.0) -> Callable:
     """Hybrid part evaluating `function(segment * rate + offset)`."""
-    return lambda Y, start, stop, shift, xp: function(Y[:, start:stop] * rate + offset, xp)
+    return lambda Y, start, stop, shift, xp: function(
+        Y[:, start:stop] * rate + offset, xp
+    )
 
 
 class _CECBenchmark(_SingleObjectiveBenchmark):
@@ -176,7 +180,9 @@ class _CECBenchmark(_SingleObjectiveBenchmark):
 
         return Z @ rotation[component].T if rotate else Z
 
-    def _hybrid(self, X, xp, fractions: List[float], parts: List[Callable], component=0):
+    def _hybrid(
+        self, X, xp, fractions: List[float], parts: List[Callable], component=0
+    ):
         """Hybrid function: shift, rotate, shuffle and split into segments.
 
         Args:

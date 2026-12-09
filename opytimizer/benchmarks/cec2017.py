@@ -114,7 +114,6 @@ def _leading_schaffer_f7(Y, start, stop, shift, xp):
     return _schaffer_f7(Y[:, : stop - start], xp)
 
 
-# Hybrid functions as (fractions, parts); F29 and F30 compose some of them
 _HF01 = ([0.2, 0.4, 0.4], [
     _segment(_zakharov),
     _segment(_rosenbrock, 2.048 / 100.0, 1.0),

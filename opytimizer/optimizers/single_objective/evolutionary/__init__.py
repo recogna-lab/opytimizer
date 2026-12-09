@@ -12,6 +12,12 @@ from opytimizer.optimizers.single_objective.evolutionary.cmaes import (
     CMAESTensor,
 )
 from opytimizer.optimizers.single_objective.evolutionary.de import DE
+from opytimizer.optimizers.single_objective.evolutionary.eacop import (
+    BEACOP,
+    IEACOP,
+    BEACOPTensor,
+    IEACOPTensor,
+)
 from opytimizer.optimizers.single_objective.evolutionary.ep import EP
 from opytimizer.optimizers.single_objective.evolutionary.es import ES
 from opytimizer.optimizers.single_objective.evolutionary.foa import FOA

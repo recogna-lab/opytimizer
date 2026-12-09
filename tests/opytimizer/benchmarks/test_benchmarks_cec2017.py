@@ -12,8 +12,6 @@ from opytimizer.utils import exception as e
 
 IDS = [1] + list(range(3, 31))
 CEC2017 = [getattr(benchmarks, f"CEC2017F{i}") for i in IDS]
-
-# f(x) at x = linspace(-50, 50, 10), from a line-by-line port of the official C code
 REFERENCE_D10 = {
     1: 15328534674.5, 3: 155818650.37, 4: 3835.82735646, 5: 808.383657273,
     6: 705.387213573, 7: 996.614263292, 8: 968.93268557, 9: 9099.69524853,

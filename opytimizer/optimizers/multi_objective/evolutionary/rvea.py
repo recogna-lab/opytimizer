@@ -27,6 +27,10 @@ class RVEA(MultiObjectiveOptimizer):
     """
     RVEA class, inherited from MultiObjectiveOptimizer.
 
+    The APD selection always runs in float64, even when the objectives are
+    float32: otherwise an offspring that barely improves on its parent gets
+    the same APD and the tie keeps the parent, which stalls the convergence.
+
     References:
         R. Cheng, Y. Jin, M. Olhofer and B. Sendhoff, "A Reference Vector Guided Evolutionary Algorithm for Many-Objective Optimization,"
         in IEEE Transactions on Evolutionary Computation, vol. 20, no. 5, pp. 773-791, Oct. 2016, doi: 10.1109/TEVC.2016.2519378.
@@ -234,7 +238,8 @@ class RVEA(MultiObjectiveOptimizer):
         N_pop = len(current_population)
         M = space.n_objectives
 
-        fits = np.array([a.fit for a in current_population])
+        # The selection always runs in float64
+        fits = np.array([a.fit for a in current_population], dtype=np.float64)
         # Ideal point of the combined population P_t U Q_t (eq. 5)
         self.z = fits.min(axis=0)
 
@@ -407,7 +412,8 @@ class RVEATensor(MultiObjectiveOptimizer, TensorizedMultiObjectiveOptimizer):
         self._update_gammas(xp)
 
     def _update_gammas(self, xp):
-        V = self.current_reference_vectors
+        # Unit vectors and angles are kept in float64, as the APD selection
+        V = self.current_reference_vectors.astype(xp.float64)
         nrm = xp.linalg.norm(V, axis=1, keepdims=True)
         V_n = V / xp.maximum(nrm, 1e-10)
 
@@ -478,10 +484,13 @@ class RVEATensor(MultiObjectiveOptimizer, TensorizedMultiObjectiveOptimizer):
         N_ref = int(self.current_reference_vectors.shape[0])
         M = int(F_combined.shape[1])
 
-        # Ideal point of the combined population P_t U Q_t (eq. 5)
-        self.z = xp.where(valid[:, None], F_combined, xp.inf).min(axis=0)
+        # The selection always runs in float64. These arrays are small ((2N, M) and (2N, N_ref))
+        F64 = F_combined.astype(xp.float64)
 
-        F_t = F_combined - self.z
+        # Ideal point of the combined population P_t U Q_t (eq. 5)
+        self.z = xp.where(valid[:, None], F64, xp.inf).min(axis=0)
+
+        F_t = F64 - self.z
         norms = xp.linalg.norm(F_t, axis=1)
         safe_norms = xp.maximum(norms, 1e-10)
 
@@ -570,11 +579,13 @@ class RVEATensor(MultiObjectiveOptimizer, TensorizedMultiObjectiveOptimizer):
         X_off = self.crossover_operator(parents1, parents2, space.lb, space.ub)
         X_off = xp.concatenate(X_off, axis=0)
 
-        X_off = self.mutation_operator(X_off, space.lb, space.ub)
+        # The operators draw their random numbers in float64, which would promote
+        # the offspring (and, from then on, the whole population) to float64
+        X_off = self.mutation_operator(X_off, space.lb, space.ub).astype(
+            self.dtype, copy=False
+        )
 
-        F_off = function(X_off, xp=xp)
-        if not isinstance(F_off, xp.ndarray):
-            F_off = xp.asarray(F_off, dtype=self.dtype)
+        F_off = xp.asarray(function(X_off, xp=xp), dtype=self.dtype)
 
         X_pool = xp.concatenate([space.X, X_off], axis=0)
         F_pool = xp.concatenate([space.F, F_off], axis=0)
@@ -632,8 +643,9 @@ class RVEACuda(RVEATensor):
         self._compile_kernel(self._xp)
 
     def _compile_kernel(self, xp):
-        ctype = "double" if self.dtype == xp.float64 else "float"
-        cmax = "1.7976931348623157e+308" if ctype == "double" else "3.402823466e+38f"
+        # APD values are always float64 (see `RVEATensor._apd_selection`)
+        ctype = "double"
+        cmax = "1.7976931348623157e+308"
 
         kernel_src = f"""
         extern "C" __global__ void grouped_argmin(
@@ -693,12 +705,11 @@ class RVEACuda(RVEATensor):
         N_pop = int(apd_values.shape[0])
 
         best = xp.empty((N_ref,), dtype=xp.int32)
-        apd_c = xp.ascontiguousarray(apd_values, dtype=self.dtype)
+        apd_c = xp.ascontiguousarray(apd_values, dtype=xp.float64)
         asgn_c = xp.ascontiguousarray(assignments, dtype=xp.int32)
 
         THREADS = 256
-        dtype_bytes = 8 if self.dtype == xp.float64 else 4
-        SMEM_BYTES = THREADS * (dtype_bytes + 4)
+        SMEM_BYTES = THREADS * (8 + 4)
 
         self._grouped_argmin_kernel(
             (N_ref,),

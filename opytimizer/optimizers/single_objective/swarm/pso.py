@@ -199,12 +199,11 @@ void velocity_update(
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= N) return;
 
-    int agent_idx = idx / vars_dims;
-    int var_idx   = idx % vars_dims;
+    int var_idx = idx % vars_dims;
 
     double v = w * vel[idx]
-             + c1 * r1[agent_idx] * (lbest[idx] - pos[idx])
-             + c2 * r2[agent_idx] * (gbest[var_idx] - pos[idx]);
+             + c1 * r1[idx] * (lbest[idx] - pos[idx])
+             + c2 * r2[idx] * (gbest[var_idx] - pos[idx]);
     vel[idx] = v;
 }
 """
@@ -227,12 +226,11 @@ void velocity_update_f32(
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= N) return;
 
-    int agent_idx = idx / vars_dims;
-    int var_idx   = idx % vars_dims;
+    int var_idx = idx % vars_dims;
 
     float v = w * vel[idx]
-            + c1 * r1[agent_idx] * (lbest[idx] - pos[idx])
-            + c2 * r2[agent_idx] * (gbest[var_idx] - pos[idx]);
+            + c1 * r1[idx] * (lbest[idx] - pos[idx])
+            + c2 * r2[idx] * (gbest[var_idx] - pos[idx]);
     vel[idx] = v;
 }
 """
@@ -387,15 +385,13 @@ class PSOCuda(Optimizer, TensorizedOptimizer):
 
     def update(self, space: _SingleObjectiveTensorSpace) -> None:
         xp = space.env.xp
-        n_agents = space.n_agents
         dtype = self._dtype
 
-        r1_buf = xp.random.uniform(
-            0.0, 1.0, n_agents, dtype=(dtype if (dtype == "float64") else xp.float32)
+        # one coefficient per agent and variable: r[0] -> r1, r[1] -> r2
+        r = xp.random.random_sample(
+            (2, self._kernel_N), dtype=(dtype if (dtype == "float64") else xp.float32)
         )
-        r2_buf = xp.random.uniform(
-            0.0, 1.0, n_agents, dtype=(dtype if (dtype == "float64") else xp.float32)
-        )
+        r1_buf, r2_buf = r[0], r[1]
         gbest_flat = self.global_best_position.ravel()
 
         scalar_type = np.dtype(dtype).type
@@ -431,7 +427,7 @@ def _get_pso_fused_step(xp):
     are needed:
         lbest, vel, x : (n_agents, n_variables, n_dimensions)
         gbest: (n_variables, n_dimensions) -> broadcast over agents
-        r1, r2: (n_agents, 1, 1) -> broadcast over variables
+        r1, r2: (n_agents, n_variables, n_dimensions), one coefficient per element
 
     `vel` and `x` are OUTPUT parameters that are also read, i.e. both are
     updated in place. Per element this is the exact PSO rule:
@@ -571,8 +567,8 @@ class PSOTensor(Optimizer, TensorizedOptimizer):
 
         self._tmp_cognitive = xp.empty((n_a, n_v, n_d), dtype=dtype)
         self._tmp_social = xp.empty((n_a, n_v, n_d), dtype=dtype)
-        self._r1 = xp.empty((n_a, 1, 1), dtype=dtype)
-        self._r2 = xp.empty((n_a, 1, 1), dtype=dtype)
+        self._r1 = xp.empty((n_a, n_v, n_d), dtype=dtype)
+        self._r2 = xp.empty((n_a, n_v, n_d), dtype=dtype)
         self._gbest_row = xp.empty((1, n_v, n_d), dtype=dtype)
 
         self._warmup(space)
@@ -631,7 +627,7 @@ class PSOTensor(Optimizer, TensorizedOptimizer):
             # CuPy/CUDA setup, degrade to the portable path instead of failing
             # the whole optimization.
             try:
-                r = xp.random.random_sample((2, n_a, 1, 1), dtype=dtype)
+                r = xp.random.random_sample((2, *self._r1.shape), dtype=dtype)
                 scalar = self._scalar_type
                 _get_pso_fused_step(self._xp)(
                     dummy_local_position,
@@ -685,8 +681,7 @@ class PSOTensor(Optimizer, TensorizedOptimizer):
         if self._use_fused:
             # CUDA fast path: 1 RNG launch + 1 fused kernel per iteration.
             # It also keeps honouring `cupy.random.seed`, so seeded experiments stay
-            # reproducible. r1 and r2 come from one draw (two views).
-            r = xp.random.random_sample((2, space.n_agents, 1, 1), dtype=self._dtype)
+            r = xp.random.random_sample((2, *self._r1.shape), dtype=self._dtype)
             scalar = self._scalar_type
             _get_pso_fused_step(xp)(
                 self.local_position,
@@ -703,12 +698,8 @@ class PSOTensor(Optimizer, TensorizedOptimizer):
 
         # Portable path (NumPy, or CuPy without the fused kernel).
         # Fill pre-allocated random buffers in-place
-        xp.copyto(
-            self._r1, xp.random.uniform(0.0, 1.0, self._r1.shape).astype(self._dtype)
-        )
-        xp.copyto(
-            self._r2, xp.random.uniform(0.0, 1.0, self._r2.shape).astype(self._dtype)
-        )
+        xp.copyto(self._r1, xp.random.uniform(0.0, 1.0, self._r1.shape))
+        xp.copyto(self._r2, xp.random.uniform(0.0, 1.0, self._r2.shape))
 
         # gbest as a (1, n_v) row, written into a reused buffer
         xp.copyto(

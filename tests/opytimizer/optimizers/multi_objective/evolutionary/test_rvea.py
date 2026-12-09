@@ -203,3 +203,71 @@ def test_rvea_tensor_population_size_is_constant():
         # Rows beyond the K survivors repeat survivors
         survivors = {tuple(f) for f in space.F[:k]}
         assert all(tuple(f) in survivors for f in space.F[k:])
+
+
+def _float32_space(n_agents, tensorized, backend="numpy"):
+    from opytimizer.core import Environment
+
+    env = Environment(backend, "float32")
+    return SearchSpace(
+        n_agents, 8, 3, [0.0] * 8, [1.0] * 8, env=env, tensorized=tensorized
+    )
+
+
+def _batch_dtlz2(X, xp=np):
+    host = X.get() if hasattr(X, "get") else X
+    F = np.stack([_dtlz2(x) for x in host.reshape(host.shape[0], -1)]).astype(
+        np.float32
+    )
+    return xp.asarray(F)
+
+
+def test_rvea_selection_runs_in_float64_with_float32_objectives():
+    np.random.seed(0)
+    weights, n = das_dennis(3, 6)
+    space = _float32_space(n, tensorized=False)
+
+    def f32(x):
+        return np.asarray(_dtlz2(x), dtype=np.float32)
+
+    new_rvea = rvea.RVEA(reference_vectors=weights, max_generations=5)
+    new_rvea.compile(space)
+    new_rvea.evaluate(space, f32)
+    new_rvea.update(space, f32)
+
+    # The APD selection must not run in float32 (ties would keep the parents)
+    assert new_rvea.z.dtype == np.float64
+
+
+def _check_tensor_keeps_dtype(optimizer_cls, backend):
+    weights, n = das_dennis(3, 6)
+    space = _float32_space(n, tensorized=True, backend=backend)
+    new_rvea = optimizer_cls(reference_vectors=weights, max_generations=5)
+    new_rvea.compile(space)
+    new_rvea.evaluate(space, _batch_dtlz2)
+
+    for _ in range(5):
+        new_rvea.update(space, _batch_dtlz2)
+        # The population stays in the dtype of the environment...
+        assert space.X.dtype == np.float32
+        assert space.F.dtype == np.float32
+        # ...while the selection runs in float64
+        assert new_rvea.z.dtype == np.float64
+
+
+def test_rvea_tensor_keeps_float32_population():
+    np.random.seed(0)
+    _check_tensor_keeps_dtype(rvea.RVEATensor, "numpy")
+
+
+def test_rvea_cuda_keeps_float32_population():
+    import pytest
+
+    cp = pytest.importorskip("cupy")
+    try:
+        cp.cuda.runtime.getDeviceCount()
+    except Exception:
+        pytest.skip("No CUDA device available")
+
+    cp.random.seed(0)
+    _check_tensor_keeps_dtype(rvea.RVEACuda, "cupy")

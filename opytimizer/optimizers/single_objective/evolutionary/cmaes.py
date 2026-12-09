@@ -100,7 +100,9 @@ class CMAES(Optimizer):
         )
 
         # Covariance matrix adaptation parameters
-        self.c_c = (self.mu_eff + 2) / (self.dim + 4 + 2 * self.mu_eff / self.dim)
+        self.c_c = (4 + self.mu_eff / self.dim) / (
+            self.dim + 4 + 2 * self.mu_eff / self.dim
+        )
         self.c_1 = 2 / ((self.dim + 1.3) ** 2 + self.mu_eff)
         self.c_mu = min(
             1 - self.c_1,
@@ -294,7 +296,9 @@ class CMAESTensor(Optimizer, TensorizedOptimizer):
             + 2 * max(math.sqrt((self.mu_eff - 1) / (self.dim + 1)) - 1, 0)
             + self.c_sigma
         )
-        self.c_c = (self.mu_eff + 2) / (self.dim + 4 + 2 * self.mu_eff / self.dim)
+        self.c_c = (4 + self.mu_eff / self.dim) / (
+            self.dim + 4 + 2 * self.mu_eff / self.dim
+        )
         self.c_1 = 2 / ((self.dim + 1.3) ** 2 + self.mu_eff)
         self.c_mu = min(
             1 - self.c_1,
