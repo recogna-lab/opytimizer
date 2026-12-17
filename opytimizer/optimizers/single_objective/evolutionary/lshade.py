@@ -211,11 +211,11 @@ class LSHADE(Optimizer):
             sum_delta = np.sum(DELTA_F)
             weights = DELTA_F / (sum_delta if sum_delta > 0 else 1e-10)
 
-            # Weighted Arithmetic Mean for M_CR
+            # Weighted Lehmer Mean for M_CR
             if np.isnan(self.M_CR[self.k]) or np.max(S_CR) == 0:
                 self.M_CR[self.k] = np.nan
             else:
-                self.M_CR[self.k] = np.sum(weights * S_CR)
+                self.M_CR[self.k] = np.sum(weights * (S_CR**2)) / np.sum(weights * S_CR)
 
             # Weighted Lehmer Mean for M_F
             self.M_F[self.k] = np.sum(weights * (S_F**2)) / np.sum(weights * S_F)
@@ -533,26 +533,28 @@ class LSHADETensor(Optimizer, TensorizedOptimizer):
 
         delta = xp.where(success, xp.abs(f_old - f_new), 0.0)
         sum_delta = xp.sum(delta)
-        weights = delta / xp.where(sum_delta < 1e-10, 1e-10, sum_delta)
+        n_success = xp.maximum(xp.sum(success), 1)
+        weights = xp.where(
+            sum_delta > 0,
+            delta / xp.where(sum_delta > 0, sum_delta, 1.0),
+            success / n_success,
+        )
 
         has_success = xp.any(success)
         max_success_cr = xp.max(xp.where(success, CR, 0.0))
 
-        # Weighted arithmetic mean for M_CR (NaN is the "terminal" value).
+        # Weighted Lehmer mean for M_CR
         current_cr = self.M_CR[self.k]
+        sum_w_cr = xp.sum(weights * CR)
         new_cr = xp.where(
             xp.isnan(current_cr) | (max_success_cr == 0),
             xp.nan,
-            xp.sum(weights * CR),
+            xp.sum(weights * CR * CR) / xp.where(sum_w_cr > 0, sum_w_cr, 1.0),
         )
 
-        # Weighted Lehmer mean for M_F.
+        # Weighted Lehmer mean for M_F
         sum_w_sf = xp.sum(weights * F)
-        new_f = xp.where(
-            sum_w_sf < 1e-10,
-            sum_w_sf,
-            xp.sum(weights * F * F) / xp.where(sum_w_sf < 1e-10, 1.0, sum_w_sf),
-        )
+        new_f = xp.sum(weights * F * F) / xp.where(sum_w_sf > 0, sum_w_sf, 1.0)
 
         slot_mask = (xp.arange(H, dtype=xp.int32) == self.k) & has_success
         self.M_CR = xp.where(slot_mask, new_cr, self.M_CR).astype(self.dtype)
