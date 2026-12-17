@@ -200,7 +200,7 @@ class CMAES(Optimizer):
 
         # Updates step-size
         self.sigma = self.sigma * math.exp(
-            self.c_sigma / self.d_sigma * (norm_p_sigma / self.chi_n - 1)
+            min(1.0, self.c_sigma / self.d_sigma * (norm_p_sigma / self.chi_n - 1))
         )
         self.mean = new_mean
 
@@ -435,7 +435,7 @@ class CMAESTensor(Optimizer, TensorizedOptimizer):
         self.C = C
 
         self._sigma = self._sigma * xp.exp(
-            self._sigma_rate * (norm_p_sigma / self.chi_n - 1)
+            xp.minimum(self._sigma_rate * (norm_p_sigma / self.chi_n - 1), 1.0)
         )
         self.mean = new_mean
 

@@ -52,7 +52,9 @@ def test_eacop_population_size():
 
 @pytest.mark.parametrize("cls", CPU, ids=lambda c: c.__name__)
 def test_eacop_params(cls):
-    opt = cls(params={"n_change": 5, "epsilon": 1e-4}, n2=3, optimization_method="Powell")
+    opt = cls(
+        params={"n_change": 5, "epsilon": 1e-4}, n2=3, optimization_method="Powell"
+    )
 
     assert (opt.n_change, opt.epsilon, opt.n2) == (5, 1e-4, 3)
     assert opt.optimization_method == "Powell"
@@ -117,7 +119,9 @@ def test_eacop_run_state(cls):
     assert log[-1][0] >= 3000 > log[-2][0]
     assert fits == sorted(fits)
     assert float(space.best_agent.fit) <= fits[0]
-    assert np.isclose(float(space.best_agent.fit), float(Sphere(5)(space.best_agent.position)))
+    assert np.isclose(
+        float(space.best_agent.fit), float(Sphere(5)(space.best_agent.position))
+    )
     # Runs are reproducible from the numpy seed
     assert _run(cls, Sphere(5), 8, 3000, 0)[1] == log
 
@@ -152,7 +156,9 @@ def test_eacop_tensor_numpy(cls):
 
     assert log[-1][0] >= 4000
     assert best < 1e-6
-    assert np.isclose(best, float(Sphere(5)(np.asarray(runner.space.best_agent.position))))
+    assert np.isclose(
+        best, float(Sphere(5)(np.asarray(runner.space.best_agent.position)))
+    )
 
 
 @pytest.mark.parametrize("cls", TENSOR, ids=lambda c: c.__name__)
@@ -161,7 +167,10 @@ def test_eacop_tensor_operators_match_cpu(cls):
     space = search.SearchSpace(5, 3, 1, [-2.0] * 3, [2.0] * 3, env=env, tensorized=True)
     cpu_space = search.SearchSpace(5, 3, 1, [-2.0] * 3, [2.0] * 3)
 
-    ten, cpu = cls(), {"IEACOPTensor": eacop.IEACOP, "BEACOPTensor": eacop.BEACOP}[cls.__name__]()
+    ten, cpu = (
+        cls(),
+        {"IEACOPTensor": eacop.IEACOP, "BEACOPTensor": eacop.BEACOP}[cls.__name__](),
+    )
     ten.compile(space)
     cpu.compile(cpu_space)
 
@@ -171,7 +180,12 @@ def test_eacop_tensor_operators_match_cpu(cls):
     assert np.allclose(ten._combine(X, R), cpu._combine(X, R))
     assert np.allclose(
         ten._beyond_step(X[:2], X[2:4], np.array([[1.0], [0.5]]), R[0, :2]),
-        np.stack([cpu._beyond_step(X[k], X[k + 2], lam, R[0, k]) for k, lam in [(0, 1.0), (1, 0.5)]]),
+        np.stack(
+            [
+                cpu._beyond_step(X[k], X[k + 2], lam, R[0, k])
+                for k, lam in [(0, 1.0), (1, 0.5)]
+            ]
+        ),
     )
 
 

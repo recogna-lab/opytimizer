@@ -215,7 +215,9 @@ class LSHADE(Optimizer):
             if np.isnan(self.M_CR[self.k]) or np.max(S_CR) == 0:
                 self.M_CR[self.k] = np.nan
             else:
-                self.M_CR[self.k] = np.sum(weights * (S_CR**2)) / np.sum(weights * S_CR)
+                self.M_CR[self.k] = np.sum(weights * (S_CR**2)) / np.sum(
+                    weights * S_CR
+                )
 
             # Weighted Lehmer Mean for M_F
             self.M_F[self.k] = np.sum(weights * (S_F**2)) / np.sum(weights * S_F)

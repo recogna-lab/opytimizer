@@ -215,7 +215,9 @@ class _EACOP(Optimizer):
     @creation_method.setter
     def creation_method(self, creation_method: str) -> None:
         if creation_method not in _CREATION_METHODS:
-            raise e.ValueError(f"`creation_method` should be one of {_CREATION_METHODS}")
+            raise e.ValueError(
+                f"`creation_method` should be one of {_CREATION_METHODS}"
+            )
         self._creation_method = creation_method
 
     @property
@@ -344,7 +346,11 @@ class _EACOP(Optimizer):
     def _sort(self) -> None:
         """Sorts the population by fitness (stable, like `list.sort`)."""
         order = self._xp.argsort(self._f, kind="stable")
-        self._X, self._f, self._stuck = self._X[order], self._f[order], self._stuck[order]
+        self._X, self._f, self._stuck = (
+            self._X[order],
+            self._f[order],
+            self._stuck[order],
+        )
 
     def _set_best(self, x, f, stuck) -> None:
         self._best_x = self._xp.array(self._as_backend(x), copy=True)
@@ -382,7 +388,11 @@ class _EACOP(Optimizer):
 
             for j in np.flatnonzero(close) + i + 1:
                 x_new = self._generate(1)[0]
-                self._X[j], self._f[j], self._stuck[j] = x_new, self._fitness(function, x_new), 0
+                self._X[j], self._f[j], self._stuck[j] = (
+                    x_new,
+                    self._fitness(function, x_new),
+                    0,
+                )
 
     def _pairs(self, n: int):
         """Indices j != i of each row i, with the bias alpha * beta of each pair."""
@@ -412,7 +422,9 @@ class _EACOP(Optimizer):
         xp, n = self._xp, len(self._f)
         R = self._rand((n, n - 1, self._dim))
         off_X = self._combine(self._X, R)
-        off_f = self._fitness_batch(function, off_X.reshape(-1, self._dim)).reshape(n, n - 1)
+        off_f = self._fitness_batch(function, off_X.reshape(-1, self._dim)).reshape(
+            n, n - 1
+        )
 
         order = xp.argsort(off_f, axis=1, kind="stable")
         self._off_X = xp.take_along_axis(off_X, order[..., None], axis=1)
@@ -455,7 +467,11 @@ class _EACOP(Optimizer):
                 self._stuck[i] += 1
                 if self._stuck[i] > self.n_change:
                     x_new = self._generate(1)[0]
-                    self._X[i], self._f[i], self._stuck[i] = x_new, self._fitness(function, x_new), 0
+                    self._X[i], self._f[i], self._stuck[i] = (
+                        x_new,
+                        self._fitness(function, x_new),
+                        0,
+                    )
 
         self._sort()
         self._after_population()
@@ -488,7 +504,10 @@ class _EACOP(Optimizer):
         FY = _to_host(self._off_f).reshape(-1)
 
         d = np.array(
-            [min(distance.euclidean(y, old) for old, _ in self._local_solutions) for y in Y]
+            [
+                min(distance.euclidean(y, old) for old, _ in self._local_solutions)
+                for y in Y
+            ]
         )
 
         # Ranks of the stable orderings by quality (ascending) and distance (descending)
