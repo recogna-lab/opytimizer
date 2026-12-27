@@ -192,3 +192,5 @@ class EP(Optimizer):
             )
         ]
         space.agents = space.agents[:n_agents]
+
+        self._mark_evaluated(space, function)

@@ -186,3 +186,5 @@ class CEM(Optimizer):
 
         self.mean = self._update_mean(update_position)
         self.std = self._update_std(update_position)
+
+        self._mark_evaluated(space, function)

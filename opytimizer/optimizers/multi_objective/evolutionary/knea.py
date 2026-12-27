@@ -168,7 +168,8 @@ class KnEA(MultiObjectiveOptimizer):
                 if isinstance(mutated, (list, tuple)):
                     mutated = mutated[0]
 
-                mutated.fit = function(mutated.position)
+                mutated.clip_by_bound()
+                mutated.fit = function(mutated.position).flatten()
                 offsprings[i] = mutated
 
             offsprings_list.extend(offsprings)
@@ -403,3 +404,5 @@ class KnEA(MultiObjectiveOptimizer):
             for idx in flat_knee_idxs
             if id(current_population[idx]) in surviving_ids
         ]
+
+        self._mark_evaluated(space, function)

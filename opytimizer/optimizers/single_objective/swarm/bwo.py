@@ -197,3 +197,5 @@ class BWO(Optimizer):
         space.agents += agents2
         space.agents.sort(key=lambda x: x.fit)
         space.agents = space.agents[:n_agents]
+
+        self._mark_evaluated(space, function)

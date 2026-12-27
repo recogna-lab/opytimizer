@@ -2,7 +2,6 @@
 """
 
 import copy
-import time
 from typing import Any, Dict, Optional
 
 import numpy as np
@@ -42,20 +41,6 @@ class WAOA(Optimizer):
         self.build(params)
 
         logger.info("Class overrided.")
-
-    def evaluate(self, space: _SingleObjectiveSpace) -> None:
-        """Evaluates the search space according to the objective function.
-
-        Args:
-            space: A Space object that will be evaluated.
-
-        """
-        print("evaluating...")
-        for agent in space.agents:
-            if agent.fit < space.best_agent.fit:
-                space.best_agent.position = copy.deepcopy(agent.position)
-                space.best_agent.fit = copy.deepcopy(agent.fit)
-                space.best_agent.ts = int(time.time())
 
     def update(
         self, space: _SingleObjectiveSpace, function: Function, iteration: int
@@ -137,3 +122,5 @@ class WAOA(Optimizer):
             if a.fit < agent.fit:
                 agent.position = copy.deepcopy(a.position)
                 agent.fit = copy.deepcopy(a.fit)
+
+        self._mark_evaluated(space, function)

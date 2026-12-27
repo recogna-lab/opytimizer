@@ -298,4 +298,9 @@ class HGSO(Optimizer):
         for agent in space.agents[-N:]:
             # Updates bad agent's position (eq. 12)
             r2 = r.generate_uniform_random_number()
-            agent.position = agent.lb + r2 * (agent.ub - agent.lb)
+            lb = np.expand_dims(agent.lb, -1)
+            ub = np.expand_dims(agent.ub, -1)
+            agent.position = np.repeat(lb + r2 * (ub - lb), agent.n_dimensions, axis=1)
+
+        # Worst agents were moved and still need to be evaluated
+        self._mark_evaluated(space, function, space.agents[:-N])

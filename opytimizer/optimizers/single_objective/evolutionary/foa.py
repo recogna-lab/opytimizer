@@ -260,3 +260,5 @@ class FOA(Optimizer):
         )
 
         self.age[0] = 0
+
+        self._mark_evaluated(space, function)

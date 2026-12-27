@@ -109,4 +109,12 @@ class BH(Optimizer):
         cost = self._update_position(space.agents, space.best_agent, function)
 
         # Performs the Event Horizon (eq. 4)
+        positions = [agent.position for agent in space.agents]
         self._event_horizon(space.agents, space.best_agent, cost)
+
+        # Agents moved by the event horizon still need to be evaluated
+        self._mark_evaluated(
+            space,
+            function,
+            [a for a, p in zip(space.agents, positions) if a.position is p],
+        )

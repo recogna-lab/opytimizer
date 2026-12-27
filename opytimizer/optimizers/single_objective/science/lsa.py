@@ -238,3 +238,5 @@ class LSA(Optimizer):
 
         for agent in space.agents:
             self._update_position(agent, space.agents[0], function, energy)
+
+        self._mark_evaluated(space, function)

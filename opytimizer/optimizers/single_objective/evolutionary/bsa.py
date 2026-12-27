@@ -199,3 +199,5 @@ class BSA(Optimizer):
             if trial_agent.fit < agent.fit:
                 agent.position = copy.deepcopy(trial_agent.position)
                 agent.fit = copy.deepcopy(trial_agent.fit)
+
+        self._mark_evaluated(space, function)

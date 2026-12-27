@@ -199,3 +199,5 @@ class GCO(Optimizer):
 
         self._dark_zone(space.agents, function)
         self._light_zone(space.agents)
+
+        self._mark_evaluated(space, function)

@@ -79,6 +79,8 @@ class ConstrainedFunction(Function):
 
         """
 
+        self._register_calls(x)
+
         fitness = self.pointer(x)
 
         for constraint in self.constraints:
@@ -86,5 +88,7 @@ class ConstrainedFunction(Function):
                 pass
             else:
                 fitness += self.penalty * fitness
+
+        self._notify(x, fitness)
 
         return fitness

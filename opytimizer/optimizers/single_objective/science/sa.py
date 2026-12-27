@@ -107,3 +107,5 @@ class SA(Optimizer):
                 agent.fit = copy.deepcopy(a.fit)
 
         self.T *= self.beta
+
+        self._mark_evaluated(space, function)

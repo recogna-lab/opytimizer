@@ -117,6 +117,7 @@ class ISA(Optimizer):
         self.local_position = np.zeros(
             (space.n_agents, space.n_variables, space.n_dimensions)
         )
+        self.local_fit = [None] * space.n_agents
         self.velocity = np.zeros(
             (space.n_agents, space.n_variables, space.n_dimensions)
         )
@@ -131,16 +132,23 @@ class ISA(Optimizer):
         """
 
         for i, agent in enumerate(space.agents):
-            fit = function(agent.position)
+            if self._is_evaluated(space, function, agent):
+                fit = agent.fit
+            else:
+                fit = function(agent.position)
+
             if fit < agent.fit:
                 agent.fit = fit
 
                 self.local_position[i] = copy.deepcopy(agent.position)
+                self.local_fit[i] = fit
 
             if agent.fit < space.best_agent.fit:
                 space.best_agent.position = copy.deepcopy(self.local_position[i])
                 space.best_agent.fit = copy.deepcopy(agent.fit)
                 space.best_agent.ts = int(time.time())
+
+        self._finish_evaluation(space, function)
 
     def update(self, space: _SingleObjectiveSpace, function: Function) -> None:
         """Wraps Interactive Search Algorithm over all agents and variables.
@@ -199,11 +207,16 @@ class ISA(Optimizer):
             agent.clip_by_bound()
 
             agent.fit = function(agent.position)
-            local_fit = function(self.local_position[i])
+            if self.local_fit[i] is None:
+                self.local_fit[i] = function(self.local_position[i])
 
             if w_fit < agent.fit:
-                if w_fit < local_fit:
+                if w_fit < self.local_fit[i]:
                     self.local_position[i] = copy.deepcopy(w_position)
+                    self.local_fit[i] = w_fit
             else:
-                if agent.fit < local_fit:
+                if agent.fit < self.local_fit[i]:
                     self.local_position[i] = copy.deepcopy(agent.position)
+                    self.local_fit[i] = agent.fit
+
+        self._mark_evaluated(space, function)

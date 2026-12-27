@@ -223,3 +223,5 @@ class AO(Optimizer):
             if a.fit < agent.fit:
                 agent.position = copy.deepcopy(a.position)
                 agent.fit = copy.deepcopy(a.fit)
+
+        self._mark_evaluated(space, function)

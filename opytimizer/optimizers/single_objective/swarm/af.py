@@ -170,3 +170,5 @@ class AF(Optimizer):
 
         idx = d.generate_choice_distribution(len(new_agents), None, space.n_agents)
         space.agents = [new_agents[i] for i in idx]
+
+        self._mark_evaluated(space, function)

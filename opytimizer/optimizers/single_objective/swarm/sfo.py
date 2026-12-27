@@ -260,3 +260,5 @@ class SFO(Optimizer):
                 if agent.fit > sardine.fit:
                     agent = copy.deepcopy(sardine)
                     break
+
+        self._mark_evaluated(space, function)

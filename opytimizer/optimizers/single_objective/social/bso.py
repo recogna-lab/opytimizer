@@ -211,10 +211,14 @@ class BSO(Optimizer):
 
         ideas_idx_per_cluster, best_idx_per_cluster = self._clusterize(space.agents)
 
+        replaced_position = None
+
         r1 = r.generate_uniform_random_number()
         if r1 < self.p_replacement_cluster:
             c = r.generate_integer_random_number(0, self.m)
-            space.agents[best_idx_per_cluster[c]].fill_with_uniform()
+            replaced = space.agents[best_idx_per_cluster[c]]
+            replaced.fill_with_uniform()
+            replaced_position = replaced.position
 
         for agent in space.agents:
             a = copy.deepcopy(agent)
@@ -274,3 +278,14 @@ class BSO(Optimizer):
             if a.fit < agent.fit:
                 agent.position = copy.deepcopy(a.position)
                 agent.fit = copy.deepcopy(a.fit)
+
+        # A replaced idea that was not improved still needs to be evaluated
+        self._mark_evaluated(
+            space,
+            function,
+            [
+                agent
+                for agent in space.agents
+                if replaced_position is None or agent.position is not replaced_position
+            ],
+        )

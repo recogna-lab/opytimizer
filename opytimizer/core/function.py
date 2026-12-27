@@ -20,6 +20,9 @@ class Function:
 
         Args:
             pointer: Pointer to a function or list of functions that will return the fitness value(s).
+            budget: Maximum number of evaluations. A call that would exceed it raises `BudgetExhausted`
+                    without evaluating.
+
         """
 
         logger.info("Creating class: Function.")
@@ -32,7 +35,10 @@ class Function:
             self.name = pointer.__class__.__name__
 
         self.n_calls = 0
-        self.budget = budget  # None = ilimited
+        self.budget = budget  # None = unlimited
+
+        # Callables that receive (x, fitness, n_calls) after every call
+        self.observers = []
 
         self.built = True
 
@@ -52,17 +58,7 @@ class Function:
         """
 
         tensorized = xp is not None
-
-        if hasattr(x, "ndim"):
-            if tensorized and x.ndim == 3:
-                # Batched call: X has shape (n_agents, n_variables, n_dimensions)
-                # and holds one candidate solution per agent.
-                self.n_calls += x.shape[0]
-            else:
-                self.n_calls += (x.ndim > 1 and x.shape[1] > 1 and x.shape[0]) or 1
-        else:
-            # If it is a tree, count as 1 evaluation
-            self.n_calls += 1
+        self._register_calls(x, tensorized)
 
         if xp is None:
             xp = np
@@ -80,7 +76,36 @@ class Function:
         ):
             result = result.astype(x.dtype, copy=False)
 
+        self._notify(x, result)
+
         return result
+
+    def _register_calls(self, x: Any, tensorized: bool = False) -> None:
+        """Adds the candidate solutions held by `x` to `n_calls`.
+
+        Args:
+            x: A single solution, of shape (n_variables,) or (n_variables, n_dimensions),
+                a tree, or a batch of solutions stacked along the first axis.
+            tensorized: Whether `x` comes from a tensorized optimizer.
+
+        """
+
+        ndim = getattr(x, "ndim", 0)
+        is_batch = ndim == 3 or (tensorized and ndim == 2)
+        n_solutions = x.shape[0] if is_batch else 1
+
+        if self.budget is not None and self.n_calls + n_solutions > self.budget:
+            raise e.BudgetExhausted(
+                f"{self.n_calls} of {self.budget} evaluations used, "
+                f"{n_solutions} more requested"
+            )
+
+        self.n_calls += n_solutions
+
+    def _notify(self, x: Any, fitness: Any) -> None:
+        """Hands an evaluated solution (or batch) and its fitness to the observers."""
+        for observer in self.observers:
+            observer(x, fitness, self.n_calls)
 
     def _accepts_one_arg(self, fn: Callable) -> bool:
         try:

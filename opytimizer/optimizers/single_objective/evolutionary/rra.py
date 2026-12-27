@@ -264,3 +264,5 @@ class RRA(Optimizer):
                 agent.fill_with_uniform()
 
             self.n_stall = 0
+        else:
+            self._mark_evaluated(space, function)

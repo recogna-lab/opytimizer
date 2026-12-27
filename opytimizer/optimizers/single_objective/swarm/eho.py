@@ -208,4 +208,12 @@ class EHO(Optimizer):
             centers.append(clan_center)
 
         self._updating_operator(space.agents, centers, function)
+        positions = [agent.position for agent in space.agents]
         self._separating_operator(space.agents)
+
+        # Agents moved by the separating operator still need to be evaluated
+        self._mark_evaluated(
+            space,
+            function,
+            [a for a, p in zip(space.agents, positions) if a.position is p],
+        )

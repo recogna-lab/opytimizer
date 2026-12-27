@@ -228,3 +228,5 @@ class BA(Optimizer):
 
                 # Decreasing loudness (eq. 6 - right)
                 self.loudness[i] = self.A * alpha
+
+        self._mark_evaluated(space, function)

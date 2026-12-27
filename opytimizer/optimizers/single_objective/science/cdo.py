@@ -79,7 +79,7 @@ class CDO(Optimizer):
 
         for agent in space.agents:
 
-            fit = function(agent.position)
+            fit = agent.fit
 
             if fit < self.alpha_fit:
                 self.alpha_fit = fit
@@ -180,7 +180,7 @@ class OBCDO(CDO):
 
         # Strategy parameters
         self.obl_strategy = params.get("obl_strategy", "adaptive")
-        self.partial_dims = params.get("partial_dims", 0.5)  # Percentage of dimensions
+        self.partial_dims = params.get("partial_dims", 0.5)  # Percentage of variables
         self.generalized_factor = params.get("generalized_factor", 0.5)
         self.elite_size = params.get("elite_size", 3)
         self.elite_solutions = []
@@ -198,6 +198,11 @@ class OBCDO(CDO):
             "elite": 0,
         }
 
+    @staticmethod
+    def _bounds_sum(space: _SingleObjectiveSpace) -> np.ndarray:
+        """Sum of the bounds, with one row per decision variable."""
+        return np.expand_dims(space.lb + space.ub, -1)
+
     def get_opposite_position(
         self, position: np.ndarray, space: _SingleObjectiveSpace
     ) -> np.ndarray:
@@ -210,7 +215,7 @@ class OBCDO(CDO):
         Returns:
             Opposite position
         """
-        return space.lb + space.ub - position
+        return self._bounds_sum(space) - position
 
     def get_quasi_opposite_position(
         self, position: np.ndarray, space: _SingleObjectiveSpace
@@ -245,7 +250,7 @@ class OBCDO(CDO):
         """
         k = self.generalized_factor
 
-        return k * (space.lb + space.ub) - position
+        return k * self._bounds_sum(space) - position
 
     def get_partial_opposite_position(
         self, position: np.ndarray, space: _SingleObjectiveSpace
@@ -260,12 +265,11 @@ class OBCDO(CDO):
             Partial opposite position
         """
         opposite = position.copy()
-        n_dims = position.shape[1]
-        dims_to_oppose = int(n_dims * self.partial_dims)
-        dims = np.random.choice(n_dims, dims_to_oppose, replace=False)
+        n_variables = position.shape[0]
+        n_opposed = int(n_variables * self.partial_dims)
+        opposed = np.random.choice(n_variables, n_opposed, replace=False)
 
-        for dim in dims:
-            opposite[:, dim] = space.lb[dim] + space.ub[dim] - position[:, dim]
+        opposite[opposed] = self._bounds_sum(space)[opposed] - position[opposed]
 
         return opposite
 
@@ -282,7 +286,7 @@ class OBCDO(CDO):
             Center-based opposite position
         """
         if self.center_position is None:
-            self.center_position = (space.lb + space.ub) / 2
+            self.center_position = self._bounds_sum(space) / 2
 
         return self.center_position + (self.center_position - position)
 
@@ -369,11 +373,20 @@ class OBCDO(CDO):
         self, space: _SingleObjectiveSpace, function: Function
     ) -> None:
         """Update elite solutions pool."""
-        solutions = [
-            (agent.position, function(agent.position)) for agent in space.agents
+        self._evaluate_agents(space, function)
+
+        solutions = sorted(space.agents, key=lambda x: x.fit)
+        self.elite_solutions = [
+            agent.position for agent in solutions[: self.elite_size]
         ]
-        solutions.sort(key=lambda x: x[1])
-        self.elite_solutions = [sol[0] for sol in solutions[: self.elite_size]]
+
+    def _evaluate_agents(
+        self, space: _SingleObjectiveSpace, function: Function
+    ) -> None:
+        """Clips and evaluates the agents that were moved by the CDO update."""
+        for agent in space.agents:
+            agent.clip_by_bound()
+            agent.fit = function(agent.position)
 
     def select_strategy(self, iteration: int, n_iterations: int) -> str:
         """Select OBL strategy based on current state.
@@ -438,7 +451,8 @@ class OBCDO(CDO):
         super().update(space, function, iteration, n_iterations)
 
         # Update elite solutions if using Elite-OBL
-        if self.obl_strategy in ["elite", "adaptive"]:
+        is_evaluated = self.obl_strategy in ["elite", "adaptive"]
+        if is_evaluated:
             self.update_elite_solutions(space, function)
 
         success_count = 0
@@ -448,9 +462,12 @@ class OBCDO(CDO):
         if r.generate_uniform_random_number() < self.obl_rate:
             strategy = self.select_strategy(iteration, n_iterations)
 
+            if not is_evaluated:
+                self._evaluate_agents(space, function)
+                is_evaluated = True
+
             for agent in space.agents:
                 total_count += 1
-                current_fit = function(agent.position)
 
                 # Generate opposite position based on selected strategy
                 if strategy == "basic":
@@ -484,10 +501,14 @@ class OBCDO(CDO):
                         agent.position, space
                     )
 
-                opposite_fit = function(opposite_pos)
+                opposite = copy.deepcopy(agent)
+                opposite.position = opposite_pos
+                opposite.clip_by_bound()
+                opposite.fit = function(opposite.position)
 
-                if opposite_fit < current_fit:
-                    agent.position = opposite_pos
+                if opposite.fit < agent.fit:
+                    agent.position = opposite.position
+                    agent.fit = opposite.fit
                     success_count += 1
                     self.strategy_success[strategy] += 1
 
@@ -501,6 +522,9 @@ class OBCDO(CDO):
             if len(self.success_memory) >= self.memory_size:
                 avg_success_rate = np.mean(self.success_memory)
                 self.adapt_obl_rate(avg_success_rate)
+
+        if is_evaluated:
+            self._mark_evaluated(space, function)
 
 
 class ChaoticCDO(CDO):
@@ -579,7 +603,7 @@ class ChaoticCDO(CDO):
         improved = False
 
         for agent in space.agents:
-            fit = function(agent.position)
+            fit = agent.fit
 
             if fit < self.alpha_fit:
                 self.alpha_fit = fit
@@ -648,14 +672,19 @@ class ChaoticCDO(CDO):
             grad_alpha = np.abs(a_alpha * self.alpha_pos - agent.position)
             v_alpha = 0.25 * (agent.position - rho_alpha * grad_alpha)
 
-            old_pos = copy.deepcopy(agent.position)
             agent.position = (v_alpha + v_beta + v_gamma) / 3
 
-            if function(agent.position) < function(old_pos):
+            agent.clip_by_bound()
+
+            fit = function(agent.position)
+            if fit < agent.fit:
                 improved = True
+            agent.fit = fit
 
         # Update map selection based on improvement
         self.update_map_selection(improved)
+
+        self._mark_evaluated(space, function)
 
 
 class MultiReactorCDO(CDO):
@@ -745,7 +774,7 @@ class MultiReactorCDO(CDO):
 
             # Update each reactor independently
             for agent in space.agents[start_idx:end_idx]:
-                fit = function(agent.position)
+                fit = agent.fit
 
                 if fit < self.reactor_alpha_fit[reactor]:
                     self.reactor_alpha_fit[reactor] = fit
@@ -890,10 +919,7 @@ class AdaptiveCDO(CDO):
         success_count = 0
 
         for agent in space.agents:
-            old_fit = function(agent.position)
-            old_pos = copy.deepcopy(agent.position)
-
-            fit = function(agent.position)
+            fit = agent.fit
 
             if fit < self.alpha_fit:
                 self.alpha_fit = fit
@@ -916,8 +942,6 @@ class AdaptiveCDO(CDO):
         s_alpha = r.generate_uniform_random_number(self.s_alpha_min, self.s_alpha_max)
 
         for agent in space.agents:
-            old_pos = copy.deepcopy(agent.position)
-            old_fit = function(old_pos)
 
             r1 = r.generate_uniform_random_number(
                 size=(space.n_variables, space.n_dimensions)
@@ -967,8 +991,12 @@ class AdaptiveCDO(CDO):
             agent.position = (v_alpha + v_beta + v_gamma) / 3
 
             # Check if update was successful
-            if function(agent.position) < old_fit:
+            agent.clip_by_bound()
+
+            fit = function(agent.position)
+            if fit < agent.fit:
                 success_count += 1
+            agent.fit = fit
 
         # Update success history
         success_rate = success_count / (len(space.agents) * 2)  # 2 updates per agent
@@ -980,6 +1008,8 @@ class AdaptiveCDO(CDO):
         if iteration % self.history_size == 0:
             avg_success_rate = np.mean(self.success_history)
             self.adapt_parameters(avg_success_rate)
+
+        self._mark_evaluated(space, function)
 
 
 class QuantumCDO(CDO):
@@ -1038,7 +1068,9 @@ class QuantumCDO(CDO):
         quantum_pos = center + displacement[0]  # Using only x-component for simplicity
 
         # Ensure bounds
-        quantum_pos = np.clip(quantum_pos, space.lb, space.ub)
+        quantum_pos = np.clip(
+            quantum_pos, np.expand_dims(space.lb, -1), np.expand_dims(space.ub, -1)
+        )
 
         return quantum_pos
 
@@ -1060,6 +1092,8 @@ class QuantumCDO(CDO):
         # Regular CDO update
         super().update(space, function, iteration, n_iterations)
 
+        evaluated = []
+
         # Quantum update
         for agent in space.agents:
             if r.generate_uniform_random_number() < self.superposition_rate:
@@ -1067,9 +1101,14 @@ class QuantumCDO(CDO):
                 quantum_pos = self.quantum_position(agent.position, space)
                 quantum_fit = function(quantum_pos)
 
+                agent.clip_by_bound()
+                agent.fit = function(agent.position)
+                evaluated.append(agent)
+
                 # Collapse to better state
-                if quantum_fit < function(agent.position):
+                if quantum_fit < agent.fit:
                     agent.position = quantum_pos
+                    agent.fit = quantum_fit
 
                     # Update global best positions if needed
                     if quantum_fit < self.alpha_fit:
@@ -1083,3 +1122,5 @@ class QuantumCDO(CDO):
                             if quantum_fit < self.gamma_fit:
                                 self.gamma_fit = quantum_fit
                                 self.gamma_pos = copy.deepcopy(quantum_pos)
+
+        self._mark_evaluated(space, function, evaluated)

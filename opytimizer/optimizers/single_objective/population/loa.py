@@ -64,6 +64,9 @@ class Lion(Agent):
         self.pride = 0
         self.group = 0
 
+        # Whether the lion moved after its last evaluation
+        self.moved = False
+
     @property
     def best_position(self) -> np.ndarray:
         """N-dimensional array of best positions."""
@@ -418,6 +421,7 @@ class LOA(Optimizer):
 
                 agent.p_fit = copy.deepcopy(agent.fit)
                 agent.fit = function(agent.position)
+                agent.moved = False
                 if agent.fit < agent.p_fit:
                     agent.best_position = copy.deepcopy(agent.position)
 
@@ -464,6 +468,7 @@ class LOA(Optimizer):
                     agent.position += (
                         2 * distance * rand * R1 + u * np.tan(theta) * distance * R2
                     )
+                    agent.moved = True
 
     def _roaming(self, prides: List[Lion], function: Function) -> None:
         """Performs the roaming procedure (s. 2.2.4).
@@ -497,6 +502,7 @@ class LOA(Optimizer):
 
                         agent.p_fit = copy.deepcopy(agent.fit)
                         agent.fit = function(agent.position)
+                        agent.moved = False
                         if agent.fit < agent.p_fit:
                             agent.best_position = copy.deepcopy(agent.position)
 
@@ -545,10 +551,12 @@ class LOA(Optimizer):
         a1.best_position = copy.deepcopy(a1.position)
         a1.female = bool(beta >= 0.5)
         a1.fit = function(a1.position)
+        a1.moved = False
 
         a2.best_position = copy.deepcopy(a2.position)
         a2.female = bool(beta >= 0.5)
         a2.fit = function(a2.position)
+        a2.moved = False
 
         return a1, a2
 
@@ -645,6 +653,7 @@ class LOA(Optimizer):
 
             agent.p_fit = copy.deepcopy(agent.fit)
             agent.fit = function(agent.position)
+            agent.moved = False
             if agent.fit < agent.p_fit:
                 agent.best_position = copy.deepcopy(agent.position)
 
@@ -835,4 +844,8 @@ class LOA(Optimizer):
         space.agents[:correct_nomad_size] = copy.deepcopy(nomads[:correct_nomad_size])
         space.agents[correct_nomad_size:] = copy.deepcopy(
             list(itertools.chain.from_iterable(prides))
+        )
+
+        self._mark_evaluated(
+            space, function, [agent for agent in space.agents if not agent.moved]
         )

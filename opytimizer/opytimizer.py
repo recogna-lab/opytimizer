@@ -1,6 +1,7 @@
 """Optimization entry point.
 """
 
+import copy
 import time
 from abc import abstractmethod
 from inspect import signature
@@ -31,6 +32,15 @@ from opytimizer.utils.exception import BudgetExhausted
 from opytimizer.utils.history import History
 
 logger = logging.get_logger(__name__)
+
+# Callback hooks that run between `evaluate` and `update`, and the other way around
+_HOOKS_BEFORE_UPDATE = (
+    "on_evaluate_after",
+    "on_iteration_end",
+    "on_iteration_begin",
+    "on_update_before",
+)
+_HOOKS_BEFORE_EVALUATE = ("on_update_after", "on_evaluate_before")
 
 
 class _BaseRunner:
@@ -63,6 +73,7 @@ class _BaseRunner:
         """
 
         self.enable_logging = enable_logging
+        self._tracked_agents = None
         self.show_progress = show_progress
 
         with logging.disabled(not enable_logging):
@@ -163,6 +174,7 @@ class _BaseRunner:
 
     @property
     def n_evals(self) -> int:
+        """Evaluations of the current task."""
         return self.function.n_calls
 
     def __getstate__(self) -> Dict[str, Any]:
@@ -246,16 +258,69 @@ class _BaseRunner:
         # the before-hook, the call itself and the after-hook).
         args = self.evaluate_args
         callbacks.on_evaluate_before(*args)
+        self._discard_changed_agents()
         self.optimizer.evaluate(*args)
+        self._track_agents(callbacks, _HOOKS_BEFORE_UPDATE)
         callbacks.on_evaluate_after(*args)
 
     def update(self, callbacks: CallbackVessel) -> None:
         """Runs the optimizer's `update` (with hooks) and clips agents to the bounds."""
         args = self.update_args
         callbacks.on_update_before(*args)
+        is_changed = len(self._changed_agents()) > 0
+        # An optimizer with its own `evaluate` may leave marks of a previous update
+        self.space._evaluated = None
         self.optimizer.update(*args)
+        if is_changed:
+            # The update started from outdated fitness values
+            self.space._evaluated = None
+        self._track_agents(callbacks, _HOOKS_BEFORE_EVALUATE)
         callbacks.on_update_after(*args)
         self.space.clip_by_bound()
+
+    def _track_agents(self, callbacks: CallbackVessel, hooks: Tuple[str, ...]) -> None:
+        """Copies the population if a callback is able to change it in the given hooks.
+
+        Nothing is read back from the device: tensorized optimizers evaluate `space.X`
+        by themselves, and agents stored on the device are always evaluated again.
+        """
+        self._tracked_agents = None
+        if isinstance(
+            self.space, (_SingleObjectiveTensorSpace, _MultiObjectiveTensorSpace)
+        ) or not callbacks.overrides(*hooks):
+            return
+
+        if self.space.env.use_cuda:
+            self.space._evaluated = None
+            return
+
+        self._tracked_agents = {
+            id(agent): (agent, agent.position.copy(), copy.copy(agent.fit))
+            for agent in self.space.agents
+        }
+
+    def _changed_agents(self) -> List[Any]:
+        """Agents that were replaced or modified since `_track_agents`."""
+        if self._tracked_agents is None:
+            return []
+
+        changed = []
+        for agent in self.space.agents:
+            _, position, fit = self._tracked_agents.get(id(agent), (None, None, None))
+            if (
+                position is None
+                or not np.array_equal(agent.position, position)
+                or not np.array_equal(agent.fit, fit)
+            ):
+                changed.append(agent)
+
+        return changed
+
+    def _discard_changed_agents(self) -> None:
+        """Makes `evaluate` run again on the agents changed after `update`."""
+        if self.space._evaluated is not None:
+            for agent in self._changed_agents():
+                self.space._evaluated[1].pop(id(agent), None)
 
     def _synchronize_device(self) -> None:
         """Blocks until all queued GPU work has finished (no-op on the CPU)."""
@@ -327,13 +392,18 @@ class _BaseRunner:
         self.metrics = metrics
         self.metrics_every = max(1, int(metrics_every))
         start = time.time()
+
+        self.function.n_calls = 0
+        self.function.observers = []
+        self.space._evaluated = None
+        self.space._evaluated_calls = None
+        self._tracked_agents = None
         callbacks.on_task_begin(self)
         self.evaluate(callbacks)
         # Without progress bars, `set_postfix` / `update_pbars` become no-ops, so
         # the displayed values are never copied back from the device
         if getattr(self, "show_progress", True):
             stopping_vessel.init_pbars()
-        self.function.n_calls = 0
         try:
             while not stopping_vessel.should_stop(self):
                 self.total_iterations += 1

@@ -107,3 +107,5 @@ class GWO(Optimizer):
             if X.fit < agent.fit:
                 agent.position = copy.deepcopy(X.position)
                 agent.fit = copy.deepcopy(X.fit)
+
+        self._mark_evaluated(space, function)

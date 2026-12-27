@@ -162,3 +162,5 @@ class ABO(Optimizer):
                 agent.clip_by_bound()
 
                 agent.fit = function(agent.position)
+
+        self._mark_evaluated(space, function)

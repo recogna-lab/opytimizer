@@ -46,9 +46,13 @@ class WeightedFunction(Function):
 
         """
 
+        self._register_calls(x)
+
         z = 0
         for (f, w) in zip(self.functions, self.weights):
             z += w * f(x)
+
+        self._notify(x, z)
 
         return z
 

@@ -111,6 +111,16 @@ class CallbackVessel:
 
         self._callbacks = callbacks
 
+    def overrides(self, *hooks: str) -> bool:
+        """Checks whether any callback implements at least one of the hooks."""
+
+        return any(
+            getattr(getattr(callback, hook), "__func__", None)
+            is not getattr(Callback, hook)
+            for callback in self.callbacks
+            for hook in hooks
+        )
+
     def on_task_begin(self, opt_model: Opytimizer) -> None:
         """Performs a list of callbacks whenever a task begins.
 

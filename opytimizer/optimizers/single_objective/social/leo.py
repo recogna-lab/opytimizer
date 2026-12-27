@@ -84,7 +84,11 @@ class LEO(Optimizer):
         """
 
         for i, agent in enumerate(space.agents):
-            fit = function(agent.position)
+            if self._is_evaluated(space, function, agent):
+                fit = agent.fit
+            else:
+                fit = function(agent.position)
+
             if fit < agent.fit:
                 agent.fit = fit
                 self.local_position[i] = copy.deepcopy(agent.position)
@@ -94,6 +98,8 @@ class LEO(Optimizer):
                 space.best_agent.fit = copy.deepcopy(agent.fit)
                 space.best_agent.ts = int(time.time())
                 self.best_agent_index = i
+
+        self._finish_evaluation(space, function)
 
     def update(self, space: _SingleObjectiveSpace, function: Function) -> None:
         """
@@ -192,3 +198,5 @@ class LEO(Optimizer):
 
         # Increment iteration counter
         self.t += 1
+
+        self._mark_evaluated(space, function)

@@ -213,12 +213,18 @@ class SSD(Optimizer):
 
         """
 
-        for i, agent in enumerate(space.agents):
-            fit = function(agent.position)
-            if fit < agent.fit:
-                agent.fit = fit
+        # Agents were evaluated before `update`, but sorting them inside the loop may
+        # visit again an agent that has already moved
+        moved = set()
 
-                self.local_position[i] = copy.deepcopy(agent.position)
+        for i, agent in enumerate(space.agents):
+            if id(agent) in moved:
+                fit = function(agent.position)
+                if fit < agent.fit:
+                    agent.fit = fit
+
+                    self.local_position[i] = copy.deepcopy(agent.position)
+            moved.add(id(agent))
 
             space.agents.sort(key=lambda x: x.fit)
 

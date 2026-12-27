@@ -175,3 +175,5 @@ class COA(Optimizer):
 
             # Performs transition between packs (eq. 4)
             self._transition_packs(space.agents)
+
+        self._mark_evaluated(space, function)

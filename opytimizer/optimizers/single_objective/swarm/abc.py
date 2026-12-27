@@ -186,3 +186,5 @@ class ABC(Optimizer):
         self._send_employee(space.agents, function)
         self._send_onlooker(space.agents, function)
         self._send_scout(space.agents, function)
+
+        self._mark_evaluated(space, function)

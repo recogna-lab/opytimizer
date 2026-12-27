@@ -106,6 +106,7 @@ class FFOA(Optimizer):
 
             # Calculates the smell's position (eq. 3 - bottom)
             s = 1 / (distance + c.EPSILON)
+            s = np.clip(s, a.lb[:, np.newaxis], a.ub[:, np.newaxis])
 
             # Evaluates the smell's position (eq. 4)
             smell = function(s)
@@ -117,3 +118,5 @@ class FFOA(Optimizer):
 
                 a.position = copy.deepcopy(s)
                 a.fit = copy.deepcopy(smell)
+
+        self._mark_evaluated(space, function)

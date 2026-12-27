@@ -220,3 +220,5 @@ class TWO(Optimizer):
             if temp.fit < agent.fit:
                 agent.position = copy.deepcopy(temp.position)
                 agent.fit = copy.deepcopy(temp.fit)
+
+        self._mark_evaluated(space, function)

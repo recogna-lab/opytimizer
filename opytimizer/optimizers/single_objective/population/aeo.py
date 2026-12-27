@@ -241,3 +241,5 @@ class AEO(Optimizer):
             space.agents, space.best_agent, function, iteration, n_iterations
         )
         self._update_decomposition(space.agents, space.best_agent, function)
+
+        self._mark_evaluated(space, function)

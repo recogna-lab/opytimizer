@@ -188,3 +188,5 @@ class CS(Optimizer):
 
         new_agents = self._generate_abandoned_nests(space.agents, self.p)
         self._evaluate_nests(space.agents, new_agents, function)
+
+        self._mark_evaluated(space, function)

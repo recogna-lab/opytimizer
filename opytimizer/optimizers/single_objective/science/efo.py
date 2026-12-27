@@ -218,3 +218,5 @@ class EFO(Optimizer):
         agent.fit = function(agent.position)
         if agent.fit < space.agents[-1].fit:
             space.agents[-1] = copy.deepcopy(agent)
+
+        self._mark_evaluated(space, function)

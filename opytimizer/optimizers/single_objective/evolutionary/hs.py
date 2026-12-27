@@ -145,6 +145,8 @@ class HS(Optimizer):
             space.agents[-1].position = copy.deepcopy(agent.position)
             space.agents[-1].fit = copy.deepcopy(agent.fit)
 
+        self._mark_evaluated(space, function)
+
 
 class IHS(HS):
     """An IHS class, inherited from HS.
@@ -278,6 +280,8 @@ class IHS(HS):
         if agent.fit < space.agents[-1].fit:
             space.agents[-1].position = copy.deepcopy(agent.position)
             space.agents[-1].fit = copy.deepcopy(agent.fit)
+
+        self._mark_evaluated(space, function)
 
 
 class GHS(IHS):
@@ -607,6 +611,8 @@ class SGHS(HS):
         else:
             self.lp += 1
 
+        self._mark_evaluated(space, function)
+
 
 class NGHS(HS):
     """A NGHS class, inherited from HS.
@@ -701,6 +707,8 @@ class NGHS(HS):
         space.agents[-1].position = copy.deepcopy(agent.position)
         space.agents[-1].fit = copy.deepcopy(agent.fit)
 
+        self._mark_evaluated(space, function)
+
 
 class GOGHS(NGHS):
     """A GOGHS class, inherited from NGHS.
@@ -790,3 +798,5 @@ class GOGHS(NGHS):
         if agent.fit < space.agents[-1].fit:
             space.agents[-1].position = copy.deepcopy(agent.position)
             space.agents[-1].fit = copy.deepcopy(agent.fit)
+
+        self._mark_evaluated(space, function)

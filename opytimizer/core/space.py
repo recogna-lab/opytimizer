@@ -91,6 +91,10 @@ class _Space(ABC):
         self.mapping = mapping
         self.agents = []
 
+        # Agents whose fitness is up to date (see `Optimizer._mark_evaluated`)
+        self._evaluated = None
+        self._evaluated_calls = None
+
     @property
     def n_agents(self) -> int:
         return self._n_agents

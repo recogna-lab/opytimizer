@@ -3,11 +3,12 @@
 
 import copy
 import time
-from typing import Any, Dict, Union
+from typing import Any, Dict, List, Optional, Union
 
 import numpy as np
 
 import opytimizer.utils.exception as e
+from opytimizer.core.agent import Agent
 from opytimizer.core.function import Function
 from opytimizer.core.space import (
     _MultiObjectiveSpace,
@@ -119,12 +120,69 @@ class Optimizer:
 
         pass
 
+    def _mark_evaluated(
+        self,
+        space: Union[_SingleObjectiveSpace, _MultiObjectiveSpace],
+        function: Function,
+        agents: Optional[List[Agent]] = None,
+    ) -> None:
+        """Declares that the fitness of the agents matches their positions.
+
+        It should be called at the end of an `update` that already evaluates the
+        agents, so that the next `evaluate` does not spend evaluations on them again.
+        Marked positions should lie within the bounds, as agents are clipped
+        after `update`.
+
+        Args:
+            space: Space containing the agents.
+            function: Function that was used to evaluate them.
+            agents: Agents that are up to date. Defaults to the whole population.
+
+        """
+
+        # An update without any evaluation is not marked, otherwise a run that stops
+        # on evaluations could never end
+        n_calls = getattr(function, "n_calls", None)
+        if n_calls is not None and n_calls == space._evaluated_calls:
+            return
+
+        agents = space.agents if agents is None else agents
+        space._evaluated = (function, {id(agent): agent for agent in agents})
+
+    def _is_evaluated(
+        self,
+        space: Union[_SingleObjectiveSpace, _MultiObjectiveSpace],
+        function: Function,
+        agent: Agent,
+    ) -> bool:
+        """Checks whether the fitness of an agent is already up to date."""
+
+        if space._evaluated is None:
+            return False
+
+        last_function, agents = space._evaluated
+
+        return last_function is function and id(agent) in agents
+
+    def _finish_evaluation(
+        self,
+        space: Union[_SingleObjectiveSpace, _MultiObjectiveSpace],
+        function: Function,
+    ) -> None:
+        """Discards the marks, which are only valid for a single `evaluate`."""
+
+        space._evaluated = None
+        space._evaluated_calls = getattr(function, "n_calls", None)
+
     def evaluate(
         self,
         space: Union[_SingleObjectiveSpace, _SingleObjectiveTensorSpace],
         function: Function,
     ) -> None:
         """Evaluates the search space according to the objective function.
+
+        Agents that were already evaluated by `update` are not evaluated again
+        (see `_mark_evaluated`).
 
         If you need a specific evaluate method, please re-implement
         it on child's class.
@@ -139,12 +197,15 @@ class Optimizer:
         """
 
         for agent in space.agents:
-            agent.fit = function(agent.position)
+            if not self._is_evaluated(space, function, agent):
+                agent.fit = function(agent.position)
 
             if agent.fit < space.best_agent.fit:
                 space.best_agent.position = copy.deepcopy(agent.position)
                 space.best_agent.fit = copy.deepcopy(agent.fit)
                 space.best_agent.ts = int(time.time())
+
+        self._finish_evaluation(space, function)
 
     def update(
         self,
@@ -192,7 +253,10 @@ class MultiObjectiveOptimizer(Optimizer):
         """
 
         for agent in space.agents:
-            agent.fit = function(agent.position).flatten()
+            if not self._is_evaluated(space, function, agent):
+                agent.fit = function(agent.position).flatten()
+
+        self._finish_evaluation(space, function)
 
 
 class TensorizedOptimizer:

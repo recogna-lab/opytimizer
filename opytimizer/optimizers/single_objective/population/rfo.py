@@ -217,3 +217,6 @@ class RFO(Optimizer):
                 )
 
             agent.clip_by_bound()
+
+        # Replaced agents still need to be evaluated
+        self._mark_evaluated(space, function, space.agents[: -self.n_replacement])

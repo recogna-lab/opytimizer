@@ -137,6 +137,7 @@ class QSA(Optimizer):
                 # Updates the temporary agent's position (eq. 4)
                 a.position = A.position + F_1
 
+                a.clip_by_bound()
                 a.fit = function(a.position)
                 if a.fit < agent.fit:
                     agent.position = copy.deepcopy(a.position)
@@ -152,6 +153,7 @@ class QSA(Optimizer):
                 # Updates the temporary agent's position (eq. 5)
                 a.position += F_2
 
+                a.clip_by_bound()
                 a.fit = function(a.position)
                 if a.fit < agent.fit:
                     agent.position = copy.deepcopy(a.position)
@@ -214,6 +216,7 @@ class QSA(Optimizer):
                     # Update agent's position (eq. 13)
                     a.position += F_2
 
+                a.clip_by_bound()
                 a.fit = function(a.position)
                 if a.fit < agent.fit:
                     agent.position = copy.deepcopy(a.position)
@@ -246,6 +249,7 @@ class QSA(Optimizer):
                         A_2.position[j] - a.position[j]
                     )
 
+                a.clip_by_bound()
                 a.fit = function(a.position)
                 if a.fit < agent.fit:
                     agent.position = copy.deepcopy(a.position)
@@ -275,3 +279,5 @@ class QSA(Optimizer):
         self._business_one(space.agents, function, beta)
         self._business_two(space.agents, function)
         self._business_three(space.agents, function)
+
+        self._mark_evaluated(space, function)

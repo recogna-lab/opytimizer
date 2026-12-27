@@ -292,3 +292,5 @@ class WWO(Optimizer):
 
         # Updates the wave length for all agents (eq. 7)
         self._update_wave_length(space.agents)
+
+        self._mark_evaluated(space, function)

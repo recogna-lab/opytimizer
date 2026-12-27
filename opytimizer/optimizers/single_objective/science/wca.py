@@ -204,6 +204,14 @@ class WCA(Optimizer):
                 space.agents[i], space.agents[0] = space.agents[0], space.agents[i]
 
         # Performs the raining process (eq. 12)
+        positions = [agent.position for agent in space.agents]
         self._raining_process(space.agents, space.best_agent)
+
+        # Agents moved by the raining process still need to be evaluated
+        self._mark_evaluated(
+            space,
+            function,
+            [a for a, p in zip(space.agents, positions) if a.position is p],
+        )
 
         self.d_max -= self.d_max / n_iterations

@@ -148,3 +148,5 @@ class SOS(Optimizer):
 
             j = r.generate_integer_random_number(0, len(space.agents), exclude_value=i)
             self._parasitism(agent, space.agents[j], function)
+
+        self._mark_evaluated(space, function)

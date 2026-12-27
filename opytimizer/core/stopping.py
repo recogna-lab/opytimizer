@@ -77,7 +77,9 @@ class MaxIterations(_StoppingCriterion):
 
 
 class MaxEvaluations(_StoppingCriterion):
-    """Soft check: verified at end of each iteration.
+    """Stops after `n` evaluations.
+
+    Soft check: verified at end of each iteration.
     For exact enforcement, use Function(budget=n) instead."""
 
     def __init__(self, n: int) -> None:
