@@ -7,6 +7,8 @@ description: API reference for MaxEvaluations.
 
 **Module:** `opytimizer.core.stopping`
 
+Stops after `n` evaluations, initial population included.
+
 Soft check: verified at end of each iteration.
 For exact enforcement, use Function(budget=n) instead.
 

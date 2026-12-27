@@ -23,6 +23,7 @@ A `Callback` exposes the following methods, which are called by `Opytimizer` dur
 * **`CheckpointCallback`**: Saves the whole optimization task to `iter_<iteration>_<file_path>` every `frequency` iterations.
 * **`DiscreteSearchCallback`**: Maps continuous positions to the nearest value in a list of `allowed_values`, enabling discrete optimization.
 * **`PerformanceTrackingCallback`**: Tracks the performance of low-level optimizers within a sliding window, used with hyper-heuristics.
+* **`IOHLogger`**: Exports the runs to the IOHprofiler format (see [Exporting to IOHprofiler](../guides/exporting-to-iohprofiler.md)).
 
 ## History
 

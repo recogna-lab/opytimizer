@@ -50,7 +50,9 @@ See [Benchmark Problems](benchmarks.md) for details.
 
 ## Evaluation Counter
 
-Every `Function` counts its calls in `n_calls`, which is used by the `MaxEvaluations` stopping criterion.
+Every `Function` counts the evaluated solutions in `n_calls`, which is used by the `MaxEvaluations` stopping criterion. The counter restarts at every `start` and includes the initial population.
+
+`MaxEvaluations(n)` is checked between iterations, so the last iteration may exceed `n`. To never exceed it, use `Function(pointer, budget=n)`: an iteration that runs out of budget is interrupted, and the best agent is the one known at that point.
 
 ## Maximization
 

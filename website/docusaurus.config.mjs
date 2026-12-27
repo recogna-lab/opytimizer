@@ -80,7 +80,7 @@ const config = {
   },
   stylesheets: [
     {
-      href: 'https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css',
+      href: 'https://cdn.jsdelivr.net/npm/katex@0.18.10/dist/katex.min.css',
       type: 'text/css',
     },
   ],

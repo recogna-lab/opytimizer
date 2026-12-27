@@ -30,20 +30,6 @@ WAOA(params: Optional[Dict[str, Any]] = None) -> None
 
 ## Methods
 
-### `evaluate`
-
-```python
-evaluate(self, space: opytimizer.core.space._SingleObjectiveSpace) -> None
-```
-
-Evaluates the search space according to the objective function.
-
-### Parameters
-
-| Parameter | Type | Default | Description |
-| --- | --- | --- | --- |
-| `space` | `opytimizer.core.space._SingleObjectiveSpace` |  | A Space object that will be evaluated. |
-
 ### `update`
 
 ```python

@@ -14,7 +14,7 @@ Every optimizer follows the same contract:
 * **`__init__`**: Declares the default hyperparameters and calls `self.build(params)`, which overrides them with user-defined values.
 * **`compile(space)`**: (Optional) Creates additional variables that depend on the space, such as velocities or memories.
 * **`update(space)`**: Updates the agents' positions at each iteration.
-* **`evaluate(space, function)`**: (Optional) Evaluates the agents. The default implementation evaluates every agent and updates the best agent.
+* **`evaluate(space, function)`**: (Optional) Evaluates the agents. The default implementation evaluates the agents and updates the best agent. If `update` already leaves every agent with the fitness of its current position, call `self._mark_evaluated(space, function)` at the end of it, so that `evaluate` does not spend evaluations on them again. When only some agents are up to date, pass them as the third argument. Marked positions should be clipped to the bounds before being evaluated.
 
 After each update, `Opytimizer` automatically clips the agents to the space bounds.
 

@@ -57,6 +57,8 @@ evaluate(self, space: Union[opytimizer.core.space._SingleObjectiveSpace, opytimi
 
 Evaluates the search space according to the objective function.
 
+Agents that were already evaluated by `update` are not evaluated again.
+
 If you need a specific evaluate method, please re-implement
 it on child's class.
 
