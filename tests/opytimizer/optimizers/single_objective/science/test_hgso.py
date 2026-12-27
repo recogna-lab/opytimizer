@@ -1,7 +1,9 @@
 import numpy as np
 
+from opytimizer import Opytimizer
+from opytimizer.core import Function, MaxIterations
 from opytimizer.optimizers.single_objective.science import hgso
-from opytimizer.spaces import search
+from opytimizer.spaces import HyperComplexSpace, search
 
 np.random.seed(0)
 
@@ -191,3 +193,46 @@ def test_hgso_update():
     new_hgso.compile(search_space)
 
     new_hgso.update(search_space, square, 1, 10)
+
+
+def test_hgso_keeps_position_shape_and_bounds():
+    np.random.seed(0)
+    lower, upper = np.array([-5, 0, 10]), np.array([-1, 2, 30])
+    space = search.SearchSpace(
+        n_agents=20,
+        n_variables=3,
+        n_objectives=1,
+        lower_bound=lower,
+        upper_bound=upper,
+    )
+    runner = Opytimizer(
+        space,
+        hgso.HGSO(),
+        Function(lambda x: float(np.sum(x**2))),
+        enable_logging=False,
+        show_progress=False,
+    )
+    runner.start(MaxIterations(20))
+
+    for agent in [*space.agents, space.best_agent]:
+        assert agent.position.shape == (3, 1)
+        assert np.all(agent.position >= lower[:, np.newaxis])
+        assert np.all(agent.position <= upper[:, np.newaxis])
+        assert np.isclose(np.sum(agent.position**2), agent.fit)
+
+
+def test_hgso_hyper_complex_space():
+    np.random.seed(0)
+    space = HyperComplexSpace(20, 3, 4, 1)
+    runner = Opytimizer(
+        space,
+        hgso.HGSO(),
+        Function(lambda x: float(np.sum(x**2))),
+        enable_logging=False,
+        show_progress=False,
+    )
+    runner.start(MaxIterations(20))
+
+    for agent in space.agents:
+        assert agent.position.shape == (3, 4)
+        assert np.isclose(np.sum(agent.position**2), agent.fit)

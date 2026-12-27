@@ -1,7 +1,10 @@
 import numpy as np
 
+from opytimizer import Opytimizer
+from opytimizer.core import Function, MaxIterations
 from opytimizer.optimizers.single_objective.evolutionary import de
 from opytimizer.spaces import search
+from opytimizer.utils.callback import Callback
 
 
 def test_de_params():
@@ -78,3 +81,53 @@ def test_de_update():
     )
 
     new_de.update(search_space, square)
+
+
+def _runner(optimizer, function, n_agents=10):
+    space = search.SearchSpace(n_agents, 3, 1, [-5] * 3, [5] * 3)
+
+    return Opytimizer(
+        space, optimizer, function, enable_logging=False, show_progress=False
+    )
+
+
+def _assert_consistent(space):
+    for agent in [*space.agents, space.best_agent]:
+        assert np.isclose(np.sum(agent.position**2), agent.fit)
+    assert space.best_agent.fit <= min(agent.fit for agent in space.agents)
+
+
+def test_de_evaluates_one_trial_per_agent():
+    np.random.seed(0)
+    runner = _runner(de.DE(), Function(lambda x: np.sum(x**2)))
+    runner.start(MaxIterations(20))
+
+    assert runner.n_evals == 10 + 20 * 10
+    _assert_consistent(runner.space)
+
+
+def test_de_evaluates_agents_changed_outside_of_update():
+    class Move(Callback):
+        def on_evaluate_before(self, space, function):
+            space.agents[0].position = space.agents[0].position + 0.5
+
+    np.random.seed(0)
+    runner = _runner(de.DE(), Function(lambda x: np.sum(x**2)))
+    runner.start(MaxIterations(20), callbacks=[Move()])
+
+    assert runner.n_evals == 10 + 20 * 11
+    for agent in runner.space.agents[1:]:
+        assert np.isclose(np.sum(agent.position**2), agent.fit)
+
+
+def test_de_evaluates_again_with_another_function():
+    np.random.seed(0)
+    optimizer = de.DE()
+    runner = _runner(optimizer, Function(lambda x: np.sum(x**2)))
+    runner.start(MaxIterations(2))
+
+    runner.function = Function(lambda x: np.sum(x**2) + 1.0)
+    optimizer.evaluate(runner.space, runner.function)
+
+    for agent in runner.space.agents:
+        assert np.isclose(np.sum(agent.position**2) + 1.0, agent.fit)

@@ -129,8 +129,8 @@ def test_bea_counts_de_evaluations():
     )
     runner.start(MaxIterations(10))
 
-    # 10 generations of offspring plus 5 generations of DE trial vectors
-    assert runner.function.n_calls == 10 * opt.n_offspring_per_generation + 5 * 30
+    # Initial population, 10 generations of offspring and 5 of DE trial vectors
+    assert runner.function.n_calls == 30 + 10 * opt.n_offspring_per_generation + 5 * 30
 
 
 def test_bea_gpu():

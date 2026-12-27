@@ -53,3 +53,9 @@ def test_exception_value_error():
         raise new_exception
     except exception.ValueError:
         pass
+
+
+def test_exception_keeps_the_message():
+    assert str(exception.ValueError("`x` should be positive")) == (
+        "`x` should be positive"
+    )
