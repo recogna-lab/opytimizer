@@ -141,6 +141,25 @@ html[data-theme] .home-install code {
   background: rgba(150, 175, 255, 0.32);
 }
 
+.home-support {
+  padding: 4rem 0;
+  background: #0c1b47;
+  color: white;
+  text-align: center;
+}
+
+.home-support p {
+  max-width: 38rem;
+  margin: 0 auto 1.75rem;
+  font-size: 1.1rem;
+  color: #c9d7fb;
+}
+
+.home-support .home-hero__buttons {
+  justify-content: center;
+  margin-bottom: 0;
+}
+
 .home-numbers {
   padding: 1.75rem 0;
   border-bottom: 1px solid var(--ifm-color-emphasis-200);

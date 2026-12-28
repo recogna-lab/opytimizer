@@ -8,6 +8,7 @@ import HeroAnimation from '@site/src/components/HeroAnimation';
 import ParetoFront from '@site/src/components/ParetoFront';
 
 const INSTALL = 'pip install opytimizer';
+const REPOSITORY = 'https://github.com/recogna-lab/opytimizer';
 
 const TASKS = [
   {
@@ -343,6 +344,30 @@ function Gallery() {
   );
 }
 
+function Support() {
+  return (
+    <section className="home-support">
+      <div className="container">
+        <h2>Help Opytimizer reach more people</h2>
+        <p>
+          If it is useful to you, leave a star on GitHub. Found a bug, or an implementation
+          that differs from its paper? Open an issue.
+        </p>
+        <div className="home-hero__buttons">
+          <Link className="button button--lg home-hero__primary" href={REPOSITORY}>
+            <span aria-hidden="true">★</span> Star on GitHub
+          </Link>
+          <Link
+            className="button button--lg home-hero__secondary"
+            href={`${REPOSITORY}/issues`}>
+            Open an issue
+          </Link>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export default function Home() {
   return (
     <Layout
@@ -356,6 +381,7 @@ export default function Home() {
           <Fronts />
           <Features />
           <Gallery />
+          <Support />
         </main>
       </div>
     </Layout>

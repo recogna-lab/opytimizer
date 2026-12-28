@@ -309,4 +309,6 @@ pip install -e .
 pytest tests
 ```
 
+If Opytimizer is useful to you, consider leaving a ⭐ on [GitHub](https://github.com/recogna-lab/opytimizer): it makes the library better known and helps it reach more people who may need it.
+
 Opytimizer is maintained by [Recogna](https://recogna.tech/) and released under the [Apache 2.0 license](LICENSE).
