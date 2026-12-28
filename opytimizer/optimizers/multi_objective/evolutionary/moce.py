@@ -224,7 +224,7 @@ class MOCE(MultiObjectiveOptimizer):
                 ag.fit = function(ag.position)
 
         self.currentGen += 1
-        space.update_pareto_front(space.agents)
+        space.update_pareto_front()
 
     def update(self, space: _MultiObjectiveSpace, function: Function):
 
@@ -237,16 +237,14 @@ class MOCE(MultiObjectiveOptimizer):
         k_mask[np.arange(space.n_agents), k_indices] = True
         cross_mask = (rand_matrix < self.CR) | k_mask  # (n_agents, n_variables)
 
-        # positions matrix: shape (n_agents, n_variables)
-        positions = np.array([ag.position.flatten() for ag in chaotic_agents])
-        mutant = positions * (1 + self.D * self.cp)
-        positions = np.where(cross_mask, mutant, positions)
+        # positions: shape (n_agents, n_variables, n_dimensions)
+        positions = np.array([ag.position for ag in chaotic_agents])
+        mutant = positions * (1 + self.D * self.cp)[:, :, np.newaxis]
+        positions = np.where(cross_mask[:, :, np.newaxis], mutant, positions)
 
         for i, ag in enumerate(chaotic_agents):
-            ag.position = positions[i].reshape(-1, 1)
-
-        for ag in chaotic_agents:
-            ag.position = np.clip(ag.position.flatten(), ag.lb, ag.ub).reshape(-1, 1)
+            ag.position = positions[i]
+            ag.clip_by_bound()
 
         for ag in chaotic_agents:
             ag.fit = function(ag.position)
@@ -505,12 +503,12 @@ class OBMOCE(MultiObjectiveOptimizer):
                 ag.fit = function(ag.position)
 
         self.currentGen += 1
-        space.update_pareto_front(space.agents)
+        space.update_pareto_front()
 
     def update(self, space: _MultiObjectiveSpace, function: Function):
 
-        lb = space.agents[0].lb
-        ub = space.agents[0].ub
+        lb = space.agents[0].lb[:, np.newaxis]
+        ub = space.agents[0].ub[:, np.newaxis]
 
         # Generate chaotic vectors
         rand_matrix = np.random.random((space.n_agents, space.n_variables))
@@ -519,9 +517,9 @@ class OBMOCE(MultiObjectiveOptimizer):
         k_mask[np.arange(space.n_agents), k_indices] = True
         cross_mask = (rand_matrix < self.CR) | k_mask  # (n_agents, n_variables)
 
-        target_pos = np.array([ag.position.flatten() for ag in space.agents])
-        mutant = target_pos * (1 + self.D * self.cp)
-        chaotic_pos = np.where(cross_mask, mutant, target_pos)
+        target_pos = np.array([ag.position for ag in space.agents])
+        mutant = target_pos * (1 + self.D * self.cp)[:, :, np.newaxis]
+        chaotic_pos = np.where(cross_mask[:, :, np.newaxis], mutant, target_pos)
 
         # Repair chaotic vectors
         chaotic_pos = np.clip(chaotic_pos, lb, ub)
@@ -535,8 +533,8 @@ class OBMOCE(MultiObjectiveOptimizer):
         opposite_agents = copy.deepcopy(space.agents)
 
         for i in range(space.n_agents):
-            chaotic_agents[i].position = chaotic_pos[i].reshape(-1, 1)
-            opposite_agents[i].position = opposite_pos[i].reshape(-1, 1)
+            chaotic_agents[i].position = chaotic_pos[i]
+            opposite_agents[i].position = opposite_pos[i]
 
         # Evaluate chaotic and opposite populations
         for ag in chaotic_agents:

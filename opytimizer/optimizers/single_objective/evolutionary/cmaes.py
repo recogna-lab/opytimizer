@@ -339,10 +339,10 @@ class CMAESTensor(Optimizer, TensorizedOptimizer):
         self.mean = xp.mean(space.X.reshape(self.pop_size, self.dim), axis=0)
 
         self._lb = xp.asarray(space.lb, dtype=self.dtype).reshape(
-            1, space.n_variables, space.n_dimensions
+            1, space.n_variables, -1
         )
         self._ub = xp.asarray(space.ub, dtype=self.dtype).reshape(
-            1, space.n_variables, space.n_dimensions
+            1, space.n_variables, -1
         )
 
         self.global_best_position = xp.zeros(

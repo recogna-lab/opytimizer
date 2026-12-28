@@ -169,6 +169,7 @@ class OBCDO(CDO):
             params: Contains key-value parameters to the meta-heuristics.
         """
         super(OBCDO, self).__init__(params)
+        params = params or {}
 
         # Opposition parameters
         self.obl_rate = params.get("obl_rate", 0.3)
@@ -540,6 +541,7 @@ class ChaoticCDO(CDO):
             params: Contains key-value parameters to the meta-heuristics.
         """
         super(ChaoticCDO, self).__init__(params)
+        params = params or {}
 
         # Chaotic map initial value
         self.chaotic_value = params.get("chaotic_value", 0.7)
@@ -700,6 +702,7 @@ class MultiReactorCDO(CDO):
             params: Contains key-value parameters to the meta-heuristics.
         """
         super(MultiReactorCDO, self).__init__(params)
+        params = params or {}
 
         # Number of reactors
         self.n_reactors = params.get("n_reactors", 3)
@@ -872,6 +875,7 @@ class AdaptiveCDO(CDO):
             params: Contains key-value parameters to the meta-heuristics.
         """
         super(AdaptiveCDO, self).__init__(params)
+        params = params or {}
 
         # Adaptation parameters
         self.success_history = []
@@ -1025,6 +1029,7 @@ class QuantumCDO(CDO):
             params: Contains key-value parameters to the meta-heuristics.
         """
         super(QuantumCDO, self).__init__(params)
+        params = params or {}
 
         # Quantum parameters
         self.quantum_radius = params.get("quantum_radius", 0.1)

@@ -199,7 +199,9 @@ class WWO(Optimizer):
             std = np.fabs(best_agent.position[j] - agent.position[j]) / 2
 
             # Generates a new position (eq. 8)
-            agent.position[j] = r.generate_gaussian_random_number(mean, std)
+            agent.position[j] = r.generate_gaussian_random_number(
+                mean, std, agent.n_dimensions
+            )
         agent.clip_by_bound()
 
         agent.fit = function(agent.position)

@@ -41,6 +41,17 @@ def _align_bounds(bounds: Any, ref_shape: Tuple[int, ...], xp: Any) -> Any:
     return bounds
 
 
+def _stack_bounds(agents: List[Agent]) -> Tuple[np.ndarray, np.ndarray]:
+    """Stacks the bounds of the agents to match their flattened positions.
+
+    There is one bound per variable, which is shared by all of its dimensions.
+    """
+    n_dimensions = agents[0].position.size // agents[0].lb.size
+    LB = np.stack([a.lb.ravel() for a in agents])
+    UB = np.stack([a.ub.ravel() for a in agents])
+    return np.repeat(LB, n_dimensions, axis=1), np.repeat(UB, n_dimensions, axis=1)
+
+
 # BASE ABSTRACT CLASSES
 
 
@@ -180,8 +191,7 @@ class ArithmeticCrossover(ContinuousCrossover):
 
         P1 = np.stack([p.position.ravel() for p in p1_list])
         P2 = np.stack([p.position.ravel() for p in p2_list])
-        LB = np.stack([p.lb.ravel() for p in p1_list])
-        UB = np.stack([p.ub.ravel() for p in p1_list])
+        LB, UB = _stack_bounds(p1_list)
 
         # Pairs that skip the crossover (probability 1 - rate) copy their parents
         gate = (np.random.random((pop,)) < self.rate)[:, None]
@@ -231,8 +241,7 @@ class GaussianMutation(BaseMutation):
         agents = agent if is_batch else [agent]
 
         X = np.stack([a.position.ravel() for a in agents])
-        LB = np.stack([a.lb.ravel() for a in agents])
-        UB = np.stack([a.ub.ravel() for a in agents])
+        LB, UB = _stack_bounds(agents)
 
         X_new = self._gaussian_positions(X, LB, UB)
 
@@ -347,8 +356,7 @@ class SBXCrossover(ContinuousCrossover):
 
         P1 = np.stack([p.position.ravel() for p in p1_list])
         P2 = np.stack([p.position.ravel() for p in p2_list])
-        LB = np.stack([p.lb.ravel() for p in p1_list])
-        UB = np.stack([p.ub.ravel() for p in p1_list])
+        LB, UB = _stack_bounds(p1_list)
 
         # Pairs that skip the crossover (probability 1 - rate) copy their parents
         gate = (np.random.random((pop,)) < self.rate)[:, None]
@@ -399,8 +407,7 @@ class OnePointCrossover(BaseCrossover):
 
         P1 = np.stack([p.position.ravel() for p in p1_list])
         P2 = np.stack([p.position.ravel() for p in p2_list])
-        LB = np.stack([p.lb.ravel() for p in p1_list])
-        UB = np.stack([p.ub.ravel() for p in p1_list])
+        LB, UB = _stack_bounds(p1_list)
 
         n_vars = P1.shape[1]
         gate = (np.random.random((pop,)) < self.rate)[:, None]
@@ -526,8 +533,7 @@ class PolynomialMutation(BaseMutation):
         agents = agent if is_batch else [agent]
 
         X = np.stack([a.position.ravel() for a in agents])
-        LB = np.stack([a.lb.ravel() for a in agents])
-        UB = np.stack([a.ub.ravel() for a in agents])
+        LB, UB = _stack_bounds(agents)
 
         X_new = self._pm_positions(X, LB, UB)
 

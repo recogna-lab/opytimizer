@@ -12,7 +12,7 @@ logger = logging.get_logger(__name__)
 
 
 def _cached_clip_bounds(space):
-    """Returns (lb, ub) shaped (1, n_variables, n_dimensions) in the population dtype.
+    """Returns (lb, ub), broadcastable to the population, in the population dtype.
 
     `clip_by_bound` runs once per iteration. Bounds stored as float64 would make
     `clip(X_float32, lb_float64, ub_float64, out=X)` compute in float64 and cast
@@ -21,7 +21,7 @@ def _cached_clip_bounds(space):
     cache = getattr(space, "_clip_bounds_cache", None)
     if cache is None or cache[0] is not space.lb or cache[1] is not space.ub:
         xp = space.env.xp
-        shape = (1, space.n_variables, space.n_dimensions)
+        shape = (1, space.n_variables, -1)
         lb = xp.asarray(space.lb, dtype=space.env.dtype).reshape(shape)
         ub = xp.asarray(space.ub, dtype=space.env.dtype).reshape(shape)
         cache = (space.lb, space.ub, lb, ub)

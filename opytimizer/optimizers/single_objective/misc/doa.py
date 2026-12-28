@@ -127,6 +127,8 @@ class DOA(Optimizer):
 
                 self.chaotic_map[i][j] = c_map
 
-                if (agent.position[j] < lb) or (agent.position[j] > ub):
-                    # If yes, replace its value with the proposed equation (eq. 7)
-                    agent.position[j] = space.best_agent.position[j] * c_map
+                # Replaces the values out of the bounds (eq. 7)
+                invalid = (agent.position[j] < lb) | (agent.position[j] > ub)
+                agent.position[j] = np.where(
+                    invalid, space.best_agent.position[j] * c_map, agent.position[j]
+                )

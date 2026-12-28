@@ -415,8 +415,12 @@ class AGGEA(_AGGEABase, Optimizer):
         n_variables = space.agents[0].position.size
         self._cfg = self._prepare(space.n_agents, n_variables, np, float)
 
-        self._lb = np.asarray(space.agents[0].lb, dtype=float).reshape(-1)
-        self._ub = np.asarray(space.agents[0].ub, dtype=float).reshape(-1)
+        self._lb = np.repeat(
+            np.asarray(space.agents[0].lb, dtype=float).reshape(-1), space.n_dimensions
+        )
+        self._ub = np.repeat(
+            np.asarray(space.agents[0].ub, dtype=float).reshape(-1), space.n_dimensions
+        )
 
     def evaluate(self, space: _SingleObjectiveSpace, function: Function) -> None:
         """Evaluates the initial population (offspring are evaluated in `update`)."""
@@ -517,8 +521,12 @@ class AGGEATensor(_AGGEABase, Optimizer, TensorizedOptimizer):
         n_variables = int(np.prod(space.X.shape[1:]))
         self._cfg = self._prepare(space.n_agents, n_variables, xp, self.dtype)
 
-        self._lb = xp.asarray(space.lb, dtype=self.dtype).reshape(-1)
-        self._ub = xp.asarray(space.ub, dtype=self.dtype).reshape(-1)
+        self._lb = xp.repeat(
+            xp.asarray(space.lb, dtype=self.dtype).reshape(-1), space.n_dimensions
+        )
+        self._ub = xp.repeat(
+            xp.asarray(space.ub, dtype=self.dtype).reshape(-1), space.n_dimensions
+        )
 
     def _update_best(self, space: _SingleObjectiveTensorSpace) -> None:
         """Copies the best row into `best_agent`.

@@ -162,7 +162,7 @@ class CEM(Optimizer):
         """
 
         new_std = self.alpha * self.std + (1 - self.alpha) * np.sqrt(
-            np.mean((updates - self.mean) ** 2)
+            np.mean((updates.reshape(-1, 1) - self.mean) ** 2)
         )
 
         return new_std

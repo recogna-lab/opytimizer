@@ -45,9 +45,11 @@ def kmeans(
 
     """
 
-    n_samples, n_variables, n_dimensions = x.shape[0], x.shape[1], x.shape[2]
+    # Each sample is a single point, regardless of its number of dimensions
+    n_samples = x.shape[0]
+    x = x.reshape(n_samples, -1)
 
-    centroids = np.zeros((n_clusters, n_variables, n_dimensions))
+    centroids = np.zeros((n_clusters, x.shape[1]))
     labels = np.zeros(n_samples)
 
     for i in range(n_clusters):
@@ -55,8 +57,8 @@ def kmeans(
         centroids[i] = x[idx]
 
     for _ in range(max_iterations):
-        dists = np.squeeze(np.array([np.linalg.norm(x - c, axis=1) for c in centroids]))
-        updated_labels = np.squeeze(np.array(np.argmin(dists, axis=0)))
+        dists = np.array([np.linalg.norm(x - c, axis=1) for c in centroids])
+        updated_labels = np.argmin(dists, axis=0)
 
         ratio = np.sum(labels != updated_labels) / n_samples
         if ratio <= tol:

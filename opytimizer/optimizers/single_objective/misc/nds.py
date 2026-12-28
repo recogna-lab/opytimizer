@@ -125,17 +125,10 @@ class NDS(Optimizer):
 
         """
 
-        gt, gte = 0, 0
+        gte = np.all(agent_i.position >= agent_j.position)
+        gt = np.any(agent_i.position > agent_j.position)
 
-        n_objectives = agent_i.position.shape[0]
-        for k in range(n_objectives):
-            if agent_i.position[k] >= agent_j.position[k]:
-                gte += 1
-
-                if agent_i.position[k] > agent_j.position[k]:
-                    gt += 1
-
-        return gte == n_objectives and gt > 0
+        return bool(gte and gt)
 
     def update(self, space: _SingleObjectiveSpace) -> None:
         """Wraps Non-Dominated Sorting over all agents and variables.

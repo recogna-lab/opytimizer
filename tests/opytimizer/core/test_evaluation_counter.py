@@ -6,7 +6,13 @@ from opytimizer.benchmarks import DTLZ2, Sphere
 from opytimizer.core import Function, MaxEvaluations, MaxIterations
 from opytimizer.functions import ConstrainedFunction, WeightedFunction
 from opytimizer.optimizers.multi_objective.evolutionary import NSGA2, NSGA2Tensor
-from opytimizer.optimizers.single_objective.evolutionary import DE, LSHADE, LSHADETensor
+from opytimizer.optimizers.single_objective.evolutionary import (
+    DE,
+    LSHADE,
+    LSRTDE,
+    LSHADETensor,
+    LSRTDETensor,
+)
 from opytimizer.optimizers.single_objective.swarm import PSO, PSOTensor
 from opytimizer.spaces import HyperComplexSpace, SearchSpace
 from opytimizer.utils.exception import BudgetExhausted
@@ -48,8 +54,10 @@ def _runner(optimizer, function, problem, tensorized=False):
         (PSO, False),
         (DE, False),
         (LSHADE, False),
+        (LSRTDE, False),
         (PSOTensor, True),
         (LSHADETensor, True),
+        (LSRTDETensor, True),
     ],
 )
 def test_counter_matches_real_evaluations(optimizer, tensorized):

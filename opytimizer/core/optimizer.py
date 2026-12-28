@@ -272,7 +272,9 @@ class TensorizedOptimizer:
             agent.position[:] = X_host[i].reshape(agent.position.shape)
             agent.fit = float(F_host[i])
 
-        best_position = _to_host(self.global_best_position).reshape(-1, 1)
+        best_position = _to_host(self.global_best_position).reshape(
+            space.best_agent.position.shape
+        )
 
         if xp.__name__ == "cupy":
             space.best_agent.position = best_position

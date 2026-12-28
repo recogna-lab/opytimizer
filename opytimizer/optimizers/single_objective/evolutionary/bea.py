@@ -316,8 +316,12 @@ class BEA(_BEABase, Optimizer):
     def compile(self, space: _SingleObjectiveSpace) -> None:
         """Prepares the block parameters for the space."""
         self._cfg = self._prepare(space.n_agents, np, float)
-        self._lb = np.asarray(space.agents[0].lb, dtype=float).reshape(-1)
-        self._ub = np.asarray(space.agents[0].ub, dtype=float).reshape(-1)
+        self._lb = np.repeat(
+            np.asarray(space.agents[0].lb, dtype=float).reshape(-1), space.n_dimensions
+        )
+        self._ub = np.repeat(
+            np.asarray(space.agents[0].ub, dtype=float).reshape(-1), space.n_dimensions
+        )
         self._generation = 0
 
     def evaluate(self, space: _SingleObjectiveSpace, function: Function) -> None:
@@ -416,8 +420,12 @@ class BEATensor(_BEABase, Optimizer, TensorizedOptimizer):
         self.dtype = xp.dtype(space.env.dtype)
 
         self._cfg = self._prepare(space.n_agents, xp, self.dtype)
-        self._lb = xp.asarray(space.lb, dtype=self.dtype).reshape(-1)
-        self._ub = xp.asarray(space.ub, dtype=self.dtype).reshape(-1)
+        self._lb = xp.repeat(
+            xp.asarray(space.lb, dtype=self.dtype).reshape(-1), space.n_dimensions
+        )
+        self._ub = xp.repeat(
+            xp.asarray(space.ub, dtype=self.dtype).reshape(-1), space.n_dimensions
+        )
         self._generation = 0
 
     def _update_best(self, space: _SingleObjectiveTensorSpace) -> None:

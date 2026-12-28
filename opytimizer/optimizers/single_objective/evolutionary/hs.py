@@ -753,23 +753,19 @@ class GOGHS(NGHS):
 
         a = copy.deepcopy(agents[0])
 
-        A = np.zeros((a.n_variables))
-        B = np.zeros((a.n_variables))
+        A = np.full(a.position.shape, c.FLOAT_MAX)
+        B = np.full(a.position.shape, -c.FLOAT_MAX)
 
         k = r.generate_uniform_random_number()[0]
 
-        for j in range(a.n_variables):
+        for agent in agents:
+            is_lower = A > agent.position
+            is_higher = ~is_lower & (B < agent.position)
 
-            A[j], B[j] = c.FLOAT_MAX, -c.FLOAT_MAX
+            A = np.where(is_lower, agent.position, A)
+            B = np.where(is_higher, agent.position, B)
 
-            for agent in agents:
-
-                if A[j] > agent.position[j]:
-                    A[j] = agent.position[j, 0]
-                elif B[j] < agent.position[j]:
-                    B[j] = agent.position[j, 0]
-
-            a.position[j] = k * (A[j] + B[j]) - new_agent.position[j]
+        a.position[:] = k * (A + B) - new_agent.position
 
         return a
 

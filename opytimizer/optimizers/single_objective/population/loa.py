@@ -379,9 +379,9 @@ class LOA(Optimizer):
             second_group = np.sum([agent.fit for agent in pride if agent.group == 2])
             third_group = np.sum([agent.fit for agent in pride if agent.group == 3])
 
-            prey = np.mean(
-                [agent.position for agent in pride if agent.group == 0], axis=0
-            )
+            # If every lion is hunting, the prey is at the center of the whole pride
+            resting = [agent.position for agent in pride if agent.group == 0]
+            prey = np.mean(resting or [agent.position for agent in pride], axis=0)
 
             groups_idx = np.argsort([first_group, second_group, third_group]) + 1
             center = groups_idx[0]
@@ -391,31 +391,23 @@ class LOA(Optimizer):
             for agent in pride:
                 if agent.group == center:
                     for j in range(agent.n_variables):
-                        if agent.position[j] < prey[j]:
-                            # Updates its position (eq. 5 - top)
-                            agent.position[j] = r.generate_uniform_random_number(
-                                agent.position[j], prey[j]
-                            ).item()
-                        else:
-                            # Updates its position (eq. 5 - bottom)
-                            agent.position[j] = r.generate_uniform_random_number(
-                                prey[j], agent.position[j]
-                            ).item()
+                        # Updates its position (eq. 5)
+                        agent.position[j] = r.generate_uniform_random_number(
+                            np.minimum(agent.position[j], prey[j]),
+                            np.maximum(agent.position[j], prey[j]),
+                            agent.n_dimensions,
+                        )
 
                 if agent.group in [left, right]:
                     for j in range(agent.n_variables):
                         encircling = 2 * prey[j] - agent.position[j]
 
-                        if encircling < prey[j]:
-                            # Updates its position (eq. 4 - top)
-                            agent.position[j] = r.generate_uniform_random_number(
-                                encircling, prey[j]
-                            ).item()
-                        else:
-                            # Updates its position (eq. 4 - bottom)
-                            agent.position[j] = r.generate_uniform_random_number(
-                                prey[j], encircling
-                            ).item()
+                        # Updates its position (eq. 4)
+                        agent.position[j] = r.generate_uniform_random_number(
+                            np.minimum(encircling, prey[j]),
+                            np.maximum(encircling, prey[j]),
+                            agent.n_dimensions,
+                        )
 
                 agent.clip_by_bound()
 
@@ -461,8 +453,9 @@ class LOA(Optimizer):
                     ).item()
 
                     R1 = pride[w].position - agent.position
-                    R2 = np.random.randn(*R1.T.shape)
-                    R2 = R2.T - R2.dot(R1) * R1 / (np.linalg.norm(R1) ** 2 + c.EPSILON)
+                    R2 = np.random.randn(*R1.shape)
+                    projection = R2.reshape(1, -1).dot(R1.reshape(-1, 1))
+                    R2 = R2 - projection * R1 / (np.linalg.norm(R1) ** 2 + c.EPSILON)
 
                     # Updates agent's position (eq. 6)
                     agent.position += (
@@ -536,14 +529,14 @@ class LOA(Optimizer):
             r2 = r.generate_uniform_random_number().item()
             if r2 < self.Mu:
                 a1.position[j] = r.generate_uniform_random_number(
-                    a1.lb[j], a1.ub[j]
-                ).item()
+                    a1.lb[j], a1.ub[j], a1.n_dimensions
+                )
 
             r3 = r.generate_uniform_random_number().item()
             if r3 < self.Mu:
                 a2.position[j] = r.generate_uniform_random_number(
-                    a2.lb[j], a2.ub[j]
-                ).item()
+                    a2.lb[j], a2.ub[j], a2.n_dimensions
+                )
 
         a1.clip_by_bound()
         a2.clip_by_bound()
@@ -646,8 +639,8 @@ class LOA(Optimizer):
                 for j in range(agent.n_variables):
                     # Updates the agent's position (eq. 11 - bottom)
                     agent.position[j] = r.generate_uniform_random_number(
-                        agent.lb[j], agent.ub[j]
-                    ).item()
+                        agent.lb[j], agent.ub[j], agent.n_dimensions
+                    )
 
             agent.clip_by_bound()
 

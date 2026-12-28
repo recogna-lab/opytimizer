@@ -498,8 +498,8 @@ class NSGA2Tensor(MultiObjectiveOptimizer, TensorizedMultiObjectiveOptimizer):
         if space.F is not None:
             self.F_tensor[:n] = xp.asarray(space.F, dtype=self.DTYPE)
 
-        self._LB = space.lb.reshape(1, self.n_variables, self.n_dimensions)
-        self._UB = space.ub.reshape(1, self.n_variables, self.n_dimensions)
+        self._LB = space.lb.reshape(1, self.n_variables, -1)
+        self._UB = space.ub.reshape(1, self.n_variables, -1)
 
     def _dominance_matrix(self, F: Any, xp) -> Any:
         """Returns D with D[i, j] = True iff solution i dominates solution j."""

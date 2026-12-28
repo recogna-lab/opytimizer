@@ -337,8 +337,8 @@ class PSOCuda(Optimizer, TensorizedOptimizer):
         self.global_best_position = xp.zeros((n_v, n_d), dtype=dtype)
         self.global_best_fit = xp.asarray(xp.inf, dtype=dtype)
 
-        self._lb = xp.asarray(space.lb, dtype=dtype).reshape(1, n_v, n_d)
-        self._ub = xp.asarray(space.ub, dtype=dtype).reshape(1, n_v, n_d)
+        self._lb = xp.asarray(space.lb, dtype=dtype).reshape(1, n_v, -1)
+        self._ub = xp.asarray(space.ub, dtype=dtype).reshape(1, n_v, -1)
 
         use_f64 = dtype == xp.float64 or dtype == "float64"
         if use_f64:
@@ -555,8 +555,8 @@ class PSOTensor(Optimizer, TensorizedOptimizer):
         self.global_best_position = xp.zeros((n_v, n_d), dtype=dtype)
         self.global_best_fit = xp.asarray(xp.inf, dtype=dtype)
 
-        self._lb = xp.asarray(space.lb, dtype=dtype).reshape(1, n_v, n_d)
-        self._ub = xp.asarray(space.ub, dtype=dtype).reshape(1, n_v, n_d)
+        self._lb = xp.asarray(space.lb, dtype=dtype).reshape(1, n_v, -1)
+        self._ub = xp.asarray(space.ub, dtype=dtype).reshape(1, n_v, -1)
 
         self._dtype = dtype
 
@@ -987,17 +987,19 @@ class SAVPSO(PSO):
             agent.position += self.velocity[i]
 
             for j in range(agent.n_variables):
-                r4 = r.generate_uniform_random_number(0, 1)
+                r4 = r.generate_uniform_random_number(0, 1, agent.n_dimensions)
 
-                if agent.position[j] > agent.ub[j]:
-                    agent.position[j] = positions[j] + 1 * r4 * (
-                        agent.ub[j] - positions[j]
-                    )
+                agent.position[j] = np.where(
+                    agent.position[j] > agent.ub[j],
+                    positions[j] + 1 * r4 * (agent.ub[j] - positions[j]),
+                    agent.position[j],
+                )
 
-                if agent.position[j] < agent.lb[j]:
-                    agent.position[j] = positions[j] + 1 * r4 * (
-                        agent.lb[j] - positions[j]
-                    )
+                agent.position[j] = np.where(
+                    agent.position[j] < agent.lb[j],
+                    positions[j] + 1 * r4 * (agent.lb[j] - positions[j]),
+                    agent.position[j],
+                )
 
 
 class VPSO(PSO):
@@ -1077,9 +1079,10 @@ class VPSO(PSO):
             )
 
             # Updates current agent vertical velocity (eq. 4)
+            velocity = self.velocity[i].reshape(-1, 1)
             self.v_velocity[i] -= (
-                np.dot(self.velocity[i].T, self.v_velocity[i])
-                / (np.dot(self.velocity[i].T, self.velocity[i]) + c.EPSILON)
+                np.dot(velocity.T, self.v_velocity[i].reshape(-1, 1))
+                / (np.dot(velocity.T, velocity) + c.EPSILON)
             ) * self.velocity[i]
 
             # Updates current agent position (eq. 5)

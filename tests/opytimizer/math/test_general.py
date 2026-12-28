@@ -46,3 +46,17 @@ def test_weighted_wheel_selection():
     weights = [0, 0, 0, 0, 0, 0, 0, 0]
 
     assert general.weighted_wheel_selection(weights) is None
+
+
+def test_kmeans_with_several_dimensions():
+    np.random.seed(0)
+    x = np.random.uniform(size=(20, 3, 4))
+
+    np.random.seed(1)
+    labels = general.kmeans(x, n_clusters=3)
+    np.random.seed(1)
+    expected = general.kmeans(x.reshape(20, 12, 1), n_clusters=3)
+
+    assert labels.shape == (20,)
+    assert len(np.unique(labels)) == 3
+    np.testing.assert_array_equal(labels, expected)

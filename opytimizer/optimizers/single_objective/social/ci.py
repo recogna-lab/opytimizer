@@ -112,11 +112,11 @@ class CI(Optimizer):
 
         """
 
-        lower = np.expand_dims(np.expand_dims(space.lb, -1), 0).astype(float)
-        self.lower = np.repeat(lower, space.n_agents, axis=0)
+        lower = np.expand_dims(space.lb, -1).astype(float)
+        self.lower = np.tile(lower, (space.n_agents, 1, space.n_dimensions))
 
-        upper = np.expand_dims(np.expand_dims(space.ub, -1), 0).astype(float)
-        self.upper = np.repeat(upper, space.n_agents, axis=0)
+        upper = np.expand_dims(space.ub, -1).astype(float)
+        self.upper = np.tile(upper, (space.n_agents, 1, space.n_dimensions))
 
     def update(self, space: _SingleObjectiveSpace, function: Function) -> None:
         """Wraps Cohort Intelligence over all agents and variables.

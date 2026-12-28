@@ -183,8 +183,8 @@ class _SingleObjectiveTensorHyperComplexSpace(_SingleObjectiveTensorSpace):
     def _initialize_agents(self) -> None:
         """Initializes agents' positions using a tensorized uniform distribution."""
 
-        lb = self.lb.reshape(1, self.n_variables, self.n_dimensions)
-        ub = self.ub.reshape(1, self.n_variables, self.n_dimensions)
+        lb = self.lb.reshape(1, self.n_variables, -1)
+        ub = self.ub.reshape(1, self.n_variables, -1)
         self.X[:] = self.env.xp.random.uniform(
             lb, ub, (self.n_agents, self.n_variables, self.n_dimensions)
         ).astype(self.env.dtype)
@@ -242,8 +242,8 @@ class _MultiObjectiveTensorHyperComplexSpace(_MultiObjectiveTensorSpace):
     def _initialize_agents(self) -> None:
         """Initializes agents' positions using a tensorized uniform distribution."""
 
-        lb = self.lb.reshape(1, self.n_variables, self.n_dimensions)
-        ub = self.ub.reshape(1, self.n_variables, self.n_dimensions)
+        lb = self.lb.reshape(1, self.n_variables, -1)
+        ub = self.ub.reshape(1, self.n_variables, -1)
         self.X[:] = self.env.xp.random.uniform(
             lb, ub, (self.n_agents, self.n_variables, self.n_dimensions)
         ).astype(self.env.dtype)

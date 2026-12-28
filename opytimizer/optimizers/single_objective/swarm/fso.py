@@ -93,10 +93,12 @@ class FSO(Optimizer):
 
             for j in range(agent.n_variables):
                 # Calculates the random walk (eq. 2 and 3)
-                random_step = r.generate_gaussian_random_number(mean_position[j], SRF)
+                random_step = r.generate_gaussian_random_number(
+                    mean_position[j], SRF, agent.n_dimensions
+                )
 
                 # Calculates the Lévy flight (eq. 6 to 18)
-                levy_step = d.generate_levy_distribution(BEF)
+                levy_step = d.generate_levy_distribution(BEF, agent.n_dimensions)
 
                 a.position[j] += (
                     random_step

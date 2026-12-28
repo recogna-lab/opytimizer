@@ -110,8 +110,8 @@ class LSHADE(Optimizer):
         F_col = F[:, np.newaxis]
         V = X + F_col * (X_pbest - X) + F_col * (X_r1 - X_r2)
 
-        lb = np.array(space.lb).flatten()
-        ub = np.array(space.ub).flatten()
+        lb = np.repeat(np.array(space.lb).flatten(), space.n_dimensions)
+        ub = np.repeat(np.array(space.ub).flatten(), space.n_dimensions)
 
         mask_low = V < lb
         V = np.where(mask_low, (lb + X) / 2.0, V)
@@ -383,8 +383,16 @@ class LSHADETensor(Optimizer, TensorizedOptimizer):
         self._A_n = xp.zeros((), dtype=xp.int32)
 
         # Bounds and column indices are constant: flatten/convert them once.
-        self._lb2 = xp.asarray(space.lb, dtype=self.dtype).reshape(1, n_features)
-        self._ub2 = xp.asarray(space.ub, dtype=self.dtype).reshape(1, n_features)
+        self._lb2 = xp.repeat(
+            xp.asarray(space.lb, dtype=self.dtype).reshape(1, -1),
+            space.n_dimensions,
+            axis=1,
+        )
+        self._ub2 = xp.repeat(
+            xp.asarray(space.ub, dtype=self.dtype).reshape(1, -1),
+            space.n_dimensions,
+            axis=1,
+        )
         self._cols = xp.arange(n_features, dtype=xp.int32).reshape(1, n_features)
 
         self._use_fused = bool(space.env.use_cuda)
