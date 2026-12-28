@@ -6,7 +6,9 @@ from opytimizer.optimizers.multi_objective.evolutionary.knea import KnEA
 from opytimizer.optimizers.multi_objective.evolutionary.moce import MOCE, OBMOCE
 from opytimizer.optimizers.multi_objective.evolutionary.moead import (
     MOEAD,
+    MOEAD_CMAES,
     MOEAD_DE,
+    MOEAD_OnePlusOneCMA,
     MOEADTensor,
 )
 from opytimizer.optimizers.multi_objective.evolutionary.nsga2 import NSGA2, NSGA2Tensor

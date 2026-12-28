@@ -23,7 +23,6 @@ from opytimizer.optimizers.single_objective.evolutionary.es import ES
 from opytimizer.optimizers.single_objective.evolutionary.foa import FOA
 from opytimizer.optimizers.single_objective.evolutionary.ga import GA
 from opytimizer.optimizers.single_objective.evolutionary.gp import GP
-
 from opytimizer.optimizers.single_objective.evolutionary.hs import (
     GHS,
     GOGHS,

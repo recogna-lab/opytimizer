@@ -167,6 +167,8 @@ WEIGHTS = np.stack([np.linspace(0.01, 0.99, 24), np.linspace(0.99, 0.01, 24)], a
         (mo.RVEA, {"reference_vectors": WEIGHTS, "max_generations": 15}, 2),
         (mo.MOEAD, {"weight_vectors": WEIGHTS, "neighborhood_size": 5}, 2),
         (MOEAD_DE, {"weight_vectors": WEIGHTS}, 2),
+        (mo.MOEAD_CMAES, {"weight_vectors": WEIGHTS}, 2),
+        (mo.MOEAD_OnePlusOneCMA, {"weight_vectors": WEIGHTS}, 2),
     ],
 )
 def test_hyper_complex_optimization(optimizer, params, n_objectives, n_dimensions):

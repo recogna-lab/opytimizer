@@ -27,7 +27,7 @@ Each category maps to a sub-package of `opytimizer.optimizers`:
 * **`single_objective.social`**: `BSO`, `CI`, `ISA`, `LEO`, `MVPA`, `QSA`, `SSD`.
 * **`single_objective.boolean`**: `BMRFO`, `BPSO`, `UMDA`.
 * **`single_objective.misc`**: `AOA`, `CEM`, `DOA`, `GS`, `HC`, `NDS`.
-* **`multi_objective.evolutionary`**: `KnEA`, `MOCE`, `MOEAD`, `NSGA2`, `NSGA3`, `RVEA`, `SPEA2`, and variants.
+* **`multi_objective.evolutionary`**: `KnEA`, `MOCE`, `MOEAD`, `MOEAD_CMAES`, `MOEAD_OnePlusOneCMA`, `NSGA2`, `NSGA3`, `RVEA`, `SPEA2`, and variants.
 
 ## Tensorized Variants
 

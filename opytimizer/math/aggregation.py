@@ -30,6 +30,30 @@ class Tchebycheff(_BaseAggregation):
         return result.squeeze() if obj_values.ndim == 1 else result
 
 
+class ModifiedTchebycheff(_BaseAggregation):
+    """Tchebycheff approach that divides by the weights instead of multiplying.
+
+    The optimum of each subproblem lies along its own weight vector, so uniform
+    weights lead to a more uniform front.
+
+    References:
+        K. Li, Q. Zhang, S. Kwong, M. Li, and R. Wang. Stable matching-based selection
+        in evolutionary multiobjective optimization.
+        IEEE Transactions on Evolutionary Computation (2014).
+
+    """
+
+    def __call__(self, obj_values, ref_vectors, xp, **kwargs):
+        z = kwargs.get("z")
+        z_ = xp.atleast_2d(z)
+        obj_values_ = xp.atleast_2d(obj_values)
+        # Null weights would lead to divisions by zero
+        ref_vectors_ = xp.maximum(xp.atleast_2d(ref_vectors), 1e-6)
+        result = xp.max(xp.abs(obj_values_ - z_) / ref_vectors_, axis=1)
+
+        return result.squeeze() if obj_values.ndim == 1 else result
+
+
 class PBI(_BaseAggregation):
     def __init__(self, theta: float = 5.0):
         self.theta = theta

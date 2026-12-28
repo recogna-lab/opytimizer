@@ -157,8 +157,7 @@ class LSRTDE(Optimizer):
         x_r2: np.ndarray,
         x_r3: np.ndarray,
     ) -> np.ndarray:
-        """r-new-to-ptop/n/t mutation (eq. 7).
-        """
+        """r-new-to-ptop/n/t mutation (eq. 7)."""
 
         return x_r1 + F * (x_pbest - x_r1) + F * (x_r2 - x_r3)
 

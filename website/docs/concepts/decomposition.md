@@ -13,6 +13,7 @@ The `opytimizer.math.aggregation` module provides the following scalarization fu
 
 * **`WeightedSum`**: $g(x \mid \lambda) = \sum_{i=1}^{M} \lambda_i f_i(x)$
 * **`Tchebycheff`**: $g(x \mid \lambda, z^*) = \max_{1 \le i \le M} \lambda_i \lvert f_i(x) - z_i^* \rvert$
+* **`ModifiedTchebycheff`**: $g(x \mid \lambda, z^*) = \max_{1 \le i \le M} \lvert f_i(x) - z_i^* \rvert / \lambda_i$, whose optima lie along the weight vectors
 * **`PBI`**: $g(x \mid \lambda, z^*) = d_1 + \theta d_2$
 
 In Penalty-based Boundary Intersection (PBI), $d_1$ is the distance of the projection of $F(x) - z^*$ onto $\lambda$, $d_2$ is the perpendicular distance to $\lambda$, and $\theta$ is a penalty parameter (default `5.0`).

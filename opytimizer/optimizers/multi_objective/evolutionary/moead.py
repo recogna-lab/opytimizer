@@ -15,7 +15,12 @@ from opytimizer.core import (
 from opytimizer.core.agent import Agent
 from opytimizer.core.function import Function
 from opytimizer.core.space import _MultiObjectiveSpace, _MultiObjectiveTensorSpace
-from opytimizer.math.aggregation import PBI, Tchebycheff, _BaseAggregation
+from opytimizer.math.aggregation import (
+    PBI,
+    ModifiedTchebycheff,
+    Tchebycheff,
+    _BaseAggregation,
+)
 from opytimizer.utils import logging
 from opytimizer.utils.operators import (
     PolynomialMutation,
@@ -692,7 +697,8 @@ class MOEAD_DE(MultiObjectiveOptimizer):
             np.ndarray: mutated solution position
         """
 
-        mutant = copy.deepcopy(parent1)
+        # Shallow copy, as the position and the fitness are replaced by new arrays
+        mutant = copy.copy(parent1)
         mutant.position = parent1.position + self.F * (
             parent2.position - parent3.position
         )
@@ -749,39 +755,25 @@ class MOEAD_DE(MultiObjectiveOptimizer):
             mating_pool: Current agent mating pool.
         """
 
+        # Each solution is visited at most once, so all comparisons can be made upfront
+        weights = self.weight_vectors[mating_pool]
+        fits = np.array([space.agents[i].fit for i in mating_pool])
+
+        current = self.decomposition_function(fits, weights, np, z=self.z)
+        new = self.decomposition_function(new_agent.fit[None], weights, np, z=self.z)
+        is_better = new <= current
+
         c = 0
+        remaining = list(range(len(mating_pool)))
 
-        while c < self.nr and len(mating_pool) > 0:
+        while c < self.nr and remaining:
+            i = remaining.pop(np.random.randint(len(remaining)))
 
-            i = np.random.choice(mating_pool, 1).item()
-
-            # Calculate fitness using decomposition
-            fitness = np.array(
-                self.decomposition_function(
-                    new_agent.fit,
-                    self.weight_vectors[i],
-                    np,
-                    z=self.z,
-                )
-            )
-
-            # Current fitness
-            current_agent = space.agents[i]
-            current_fitness = self.decomposition_function(
-                current_agent.fit, self.weight_vectors[i], np, z=self.z
-            )
-
-            # Update if better
-
-            if fitness <= current_fitness:
-                current_agent.position = copy.deepcopy(new_agent.position)
-                current_agent.fit = copy.deepcopy(new_agent.fit)
+            if is_better[i]:
+                agent = space.agents[mating_pool[i]]
+                agent.position = new_agent.position.copy()
+                agent.fit = new_agent.fit.copy()
                 c += 1
-
-            # Remove the index from mating pool
-
-            idx = np.where(mating_pool == i)[0][0]
-            mating_pool = np.delete(mating_pool, idx)
 
     def _build_mating_pool(self, index) -> np.ndarray:
         """Build the mating of each agent"""
@@ -824,21 +816,17 @@ class MOEAD_DE(MultiObjectiveOptimizer):
         # For each agent in the population
         for index, agent in enumerate(space.agents):
 
-            parent1 = copy.deepcopy(agent)
-
             # Build the mating pool
             mating_pool = self._build_mating_pool(index)
 
             # Select neighbors
             selected = self._select_neighbors(mating_pool)
 
-            parent2, parent3 = copy.deepcopy(space.agents[selected[0]]), copy.deepcopy(
-                space.agents[selected[1]]
-            )
+            parent2, parent3 = space.agents[selected[0]], space.agents[selected[1]]
 
             # Apply DE and polynomial mutation
 
-            offspring = self._apply_operators(parent1, parent2, parent3)
+            offspring = self._apply_operators(agent, parent2, parent3)
 
             # Evaluate new agents
             offspring.fit = function(offspring.position)
@@ -848,3 +836,538 @@ class MOEAD_DE(MultiObjectiveOptimizer):
 
             # Update population in neighborhood
             self._update_neighborhood(offspring, space, mating_pool)
+
+
+# ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+
+class MOEAD_CMAES(MOEAD_DE):
+    """MOEA/D-CMAES class, inherited from MOEAD_DE.
+
+    It keeps the framework of MOEA/D-DE (neighborhood, global or local update and
+    limited replacement), but samples the offspring of each subproblem from its own
+    CMA-ES. Every CMA-ES is updated with the best offspring of all subproblems, so
+    only one evaluation per subproblem is spent in each generation.
+
+    The initial position of each agent is the initial mean of its subproblem.
+
+    References:
+        T.-C. Wang, R.-T. Liaw, and C.-K. Ting. MOEA/D using covariance matrix adaptation
+        evolution strategy for complex multi-objective optimization problems.
+        IEEE Congress on Evolutionary Computation (2016).
+
+        N. Hansen. The CMA evolution strategy: a comparing review.
+        Towards a new evolutionary computation (2006).
+
+    """
+
+    def __init__(
+        self,
+        params: Optional[Dict[str, Any]] = None,
+        mu: int = 10,
+        sigma: Union[float, int] = 0.3,
+        nr: int = 2,
+        neighborhood_prob: float = 0.9,
+        weight_vectors=None,
+        decomposition_function: _BaseAggregation = None,
+    ) -> None:
+        """Initialization method.
+
+        Args:
+            params: Contains key-value parameters to the meta-heuristics.
+            mu: Number of offspring used to update each distribution.
+            sigma: Initial step size, relative to the range of each variable.
+            nr: Maximum number of solutions replaced by each offspring.
+            neighborhood_prob: Probability of a local update.
+            weight_vectors: Weights vector to be used, one per agent.
+            decomposition_function: Decomposition function to be used.
+
+        """
+        logger.info("Overriding class: MOEAD_DE -> MOEAD_CMAES.")
+
+        super().__init__(
+            nr=nr,
+            neighborhood_prob=neighborhood_prob,
+            weight_vectors=weight_vectors,
+            decomposition_function=decomposition_function or ModifiedTchebycheff(),
+        )
+
+        self.mu = mu
+        self.sigma = sigma
+
+        self.build(params)
+
+        logger.info("Class overrided.")
+
+    @property
+    def mu(self) -> int:
+        """Number of offspring used to update each distribution."""
+        return self._mu
+
+    @mu.setter
+    def mu(self, mu: int) -> None:
+        if not isinstance(mu, int):
+            raise e.TypeError("`mu` should be an integer.")
+        if mu < 2:
+            raise e.ValueError("`mu` should be higher than 1.")
+        self._mu = mu
+
+    @property
+    def sigma(self) -> Union[float, int]:
+        """Initial step size, relative to the range of each variable."""
+        return self._sigma
+
+    @sigma.setter
+    def sigma(self, sigma: Union[float, int]) -> None:
+        if not isinstance(sigma, (float, int)):
+            raise e.TypeError("`sigma` should be a float or integer.")
+        if sigma <= 0:
+            raise e.ValueError("`sigma` should be higher than 0.")
+        self._sigma = sigma
+
+    def compile(self, space: _MultiObjectiveSpace, **kwargs) -> None:
+        """Compiles additional information that is used by this optimizer.
+
+        Args:
+            space: A Space object containing meta-information.
+
+        """
+        n = space.n_agents
+
+        if self.weight_vectors.shape != (n, space.n_objectives):
+            raise e.SizeError(
+                f"`weight_vectors` should have shape ({n}, {space.n_objectives})."
+            )
+        if self.mu > n:
+            raise e.ValueError("`mu` should not be higher than the number of agents.")
+
+        self.n_subproblems = n
+        super().compile(space, **kwargs)
+
+        # Distributions are kept in the unit box, one row per subproblem
+        d = space.n_variables * space.n_dimensions
+        self.lb = np.repeat(np.ravel(space.lb), space.n_dimensions)
+        self.range = np.repeat(np.ravel(space.ub), space.n_dimensions) - self.lb
+
+        # Recombination weights
+        weights = np.log(self.mu + 0.5) - np.log(np.arange(1, self.mu + 1))
+        self.weights = weights / np.sum(weights)
+        self.mu_eff = 1 / np.sum(self.weights**2)
+
+        self.chi_n = np.sqrt(d) * (1 - 1 / (4 * d) + 1 / (21 * d**2))
+
+        # Step-size control parameters
+        self.c_sigma = (self.mu_eff + 2) / (d + self.mu_eff + 5)
+        self.d_sigma = (
+            1 + 2 * max(np.sqrt((self.mu_eff - 1) / (d + 1)) - 1, 0) + self.c_sigma
+        )
+
+        # Covariance matrix adaptation parameters
+        self.c_c = (4 + self.mu_eff / d) / (d + 4 + 2 * self.mu_eff / d)
+        self.c_1 = 2 / ((d + 1.3) ** 2 + self.mu_eff)
+        self.c_mu = min(
+            1 - self.c_1,
+            2 * (self.mu_eff - 2 + 1 / self.mu_eff) / ((d + 2) ** 2 + self.mu_eff),
+        )
+
+        self.decomp_per_iter = max(int(1 / (self.c_1 + self.c_mu) / d / 10), 1)
+
+        # State of the distributions
+        self.generation = 0
+        self.steps = np.full(n, float(self.sigma))
+        self.p_sigma = np.zeros((n, d))
+        self.p_c = np.zeros((n, d))
+        self.C = np.tile(np.eye(d), (n, 1, 1))
+        self.C_sqrt = self.C.copy()
+        self.C_invsqrt = self.C.copy()
+
+    def _sample(self) -> np.ndarray:
+        """Samples one offspring from the distribution of each subproblem.
+
+        Returns:
+            (np.ndarray): Offspring in the unit box, with shape (N, d).
+
+        """
+
+        z = np.random.standard_normal(self.mean.shape)
+        y = np.einsum("nij,nj->ni", self.C_sqrt, z)
+
+        return np.clip(self.mean + self.steps[:, None] * y, 0.0, 1.0)
+
+    def _decode(self, x: np.ndarray, shape: Tuple[int, int]) -> np.ndarray:
+        """Maps a point of the unit box to the search space."""
+
+        x = self.lb + x * self.range
+        return np.clip(x, self.lb, self.lb + self.range).reshape(shape)
+
+    def _update_neighborhood(
+        self,
+        new_agent: Agent,
+        space: _MultiObjectiveSpace,
+        mating_pool: np.ndarray,
+    ) -> None:
+        """Replaces up to `nr` solutions of the pool, visited in random order.
+
+        Args:
+            new_agent: Newly generated agent.
+            space: Space containing the population.
+            mating_pool: Indices of the subproblems that may be replaced.
+
+        """
+
+        pool = np.random.permutation(mating_pool)
+        weights = self.weight_vectors[pool]
+        fits = np.array([space.agents[i].fit for i in pool])
+
+        current = self.decomposition_function(fits, weights, np, z=self.z)
+        new = self.decomposition_function(new_agent.fit[None], weights, np, z=self.z)
+
+        for i in pool[new <= current][: self.nr]:
+            space.agents[i].position = new_agent.position.copy()
+            space.agents[i].fit = new_agent.fit.copy()
+
+    def _update_distributions(self, X: np.ndarray, F: np.ndarray) -> None:
+        """Updates the distribution of each subproblem with its best offspring.
+
+        Args:
+            X: Offspring of all subproblems in the unit box, with shape (N, d).
+            F: Objective values of the offspring, with shape (N, M).
+
+        """
+
+        self.generation += 1
+        d = X.shape[1]
+
+        # Ranks all offspring according to each subproblem
+        fitness = np.stack(
+            [
+                self.decomposition_function(F, w, np, z=self.z)
+                for w in self.weight_vectors
+            ]
+        )
+        best = np.argsort(fitness, axis=1, kind="stable")[:, : self.mu]
+
+        # Updates means
+        y = (X[best] - self.mean[:, None]) / self.steps[:, None, None]
+        y_w = np.einsum("m,nmd->nd", self.weights, y)
+        self.mean = self.mean + self.steps[:, None] * y_w
+
+        # Updates evolution paths
+        self.p_sigma = (1 - self.c_sigma) * self.p_sigma + np.sqrt(
+            self.c_sigma * (2 - self.c_sigma) * self.mu_eff
+        ) * np.einsum("nij,nj->ni", self.C_invsqrt, y_w)
+
+        norm = np.linalg.norm(self.p_sigma, axis=1)
+        h_sigma = (
+            norm / np.sqrt(1 - (1 - self.c_sigma) ** (2 * self.generation))
+            < (1.4 + 2 / (d + 1)) * self.chi_n
+        ).astype(float)
+
+        self.p_c = (1 - self.c_c) * self.p_c + h_sigma[:, None] * np.sqrt(
+            self.c_c * (2 - self.c_c) * self.mu_eff
+        ) * y_w
+
+        # Updates covariance matrices
+        decay = (
+            1
+            - self.c_1
+            - self.c_mu
+            + self.c_1 * (1 - h_sigma) * self.c_c * (2 - self.c_c)
+        )
+        self.C = (
+            decay[:, None, None] * self.C
+            + self.c_1 * self.p_c[:, :, None] * self.p_c[:, None, :]
+            + self.c_mu * np.matmul((y * self.weights[:, None]).transpose(0, 2, 1), y)
+        )
+
+        # Updates step sizes
+        self.steps = self.steps * np.exp(
+            np.minimum(1.0, self.c_sigma / self.d_sigma * (norm / self.chi_n - 1))
+        )
+
+        # Keeps the scale of each distribution only in its step size, which does not
+        # change the distribution, and bounds it. Offspring of other subproblems can
+        # be arbitrarily far from the mean and would otherwise make it diverge
+        scale = np.sqrt(np.einsum("nii->n", self.C) / d)
+        self.C = self.C / scale[:, None, None] ** 2
+        self.C_sqrt = self.C_sqrt / scale[:, None, None]
+        self.C_invsqrt = self.C_invsqrt * scale[:, None, None]
+        self.p_c = self.p_c / scale[:, None]
+        self.steps = np.clip(self.steps * scale, 1e-12, 1.0)
+
+        # Matrix decomposition
+        if self.generation % self.decomp_per_iter == 0:
+            self.C = (self.C + self.C.transpose(0, 2, 1)) / 2
+            eigvals, B = np.linalg.eigh(self.C)
+            D = np.sqrt(np.maximum(eigvals, 1e-8))[:, None, :]
+
+            self.C_sqrt = np.matmul(B * D, B.transpose(0, 2, 1))
+            self.C_invsqrt = np.matmul(B / D, B.transpose(0, 2, 1))
+
+    def evaluate(self, space: _MultiObjectiveSpace, function: Function) -> None:
+        """Samples and evaluates the initial population.
+
+        Args:
+            space: Space containing agents and evaluation-related information.
+            function: Function to evaluate the fitness of the agents.
+
+        """
+
+        if self._aux_iteration == 0:
+            X = np.array([agent.position.ravel() for agent in space.agents])
+            scale = np.where(self.range > 0, self.range, 1.0)
+            self.mean = (X - self.lb) / scale
+
+            for agent, x in zip(space.agents, self._sample()):
+                agent.position = self._decode(x, agent.position.shape)
+
+        super().evaluate(space, function)
+
+    def update(self, space: _MultiObjectiveSpace, function: Function) -> None:
+        """Updates the population using MOEA/D-CMAES.
+
+        Args:
+            space: Space containing agents and update-related information.
+            function: Function to evaluate the fitness of the agents.
+
+        """
+
+        offspring = copy.deepcopy(space.agents[0])
+        X = self._sample()
+        F = np.empty((space.n_agents, space.n_objectives))
+
+        for index, x in enumerate(X):
+            offspring.position = self._decode(x, offspring.position.shape)
+            offspring.fit = np.ravel(function(offspring.position))
+            F[index] = offspring.fit
+
+            # Update reference point
+            self.z = np.minimum(self.z, offspring.fit)
+
+            # Global or local update of the population
+            self._update_neighborhood(offspring, space, self._build_mating_pool(index))
+
+        self._update_distributions(X, F)
+
+
+# ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+
+class MOEAD_OnePlusOneCMA(MultiObjectiveOptimizer):
+    """(1+1)-MOEA/D-CMA class, inherited from MultiObjectiveOptimizer.
+
+    Each subproblem is solved by its own (1+1)-CMA-ES, whose mean is the position of
+    the corresponding agent. Subproblems collaborate by elitist injection: each mean
+    may be replaced by the best offspring that belongs to its subproblem.
+
+    References:
+        C. Lu, Y. Liu, and Q. Zhang. MOEA/D-CMA made better with (1+1)-CMA-ES.
+        IEEE Congress on Evolutionary Computation (2024).
+
+        C. Igel, N. Hansen, and S. Roth. Covariance matrix adaptation for
+        multi-objective optimization. Evolutionary Computation (2007).
+
+        T. Suttorp, N. Hansen, and C. Igel. Efficient covariance matrix update for
+        variable metric evolution strategies. Machine Learning (2009).
+
+    """
+
+    def __init__(
+        self,
+        params: Optional[Dict[str, Any]] = None,
+        penalty: Union[float, int] = 1e-6,
+        weight_vectors=None,
+        decomposition_function: _BaseAggregation = None,
+    ) -> None:
+        """Initialization method.
+
+        Args:
+            params: Contains key-value parameters to the meta-heuristics.
+            penalty: Penalty coefficient for offspring sampled out of the bounds.
+            weight_vectors: Weights vector to be used, one per agent.
+            decomposition_function: Decomposition function to be used.
+
+        """
+        logger.info("Overriding class: Optimizer -> MOEAD_OnePlusOneCMA.")
+
+        super().__init__()
+
+        self.penalty = penalty
+        self.weight_vectors = weight_vectors
+        self.decomposition_function = decomposition_function or PBI()
+
+        self.build(params)
+
+        logger.info("Class overrided.")
+
+    @property
+    def penalty(self) -> Union[float, int]:
+        """Penalty coefficient for offspring sampled out of the bounds."""
+        return self._penalty
+
+    @penalty.setter
+    def penalty(self, penalty: Union[float, int]) -> None:
+        if not isinstance(penalty, (float, int)):
+            raise e.TypeError("`penalty` should be a float or integer.")
+        if penalty < 0:
+            raise e.ValueError("`penalty` should be >= 0.")
+        self._penalty = penalty
+
+    @property
+    def weight_vectors(self) -> np.ndarray:
+        """Normalized weights vector."""
+        return self._weight_vectors
+
+    @weight_vectors.setter
+    def weight_vectors(self, weights: np.ndarray) -> None:
+        self._weight_vectors = np.asarray(weights)
+
+    def compile(self, space: _MultiObjectiveSpace, **kwargs) -> None:
+        """Compiles additional information that is used by this optimizer.
+
+        Args:
+            space: A Space object containing meta-information.
+
+        """
+        n = space.n_agents
+
+        if self.weight_vectors.shape != (n, space.n_objectives):
+            raise e.SizeError(
+                f"`weight_vectors` should have shape ({n}, {space.n_objectives})."
+            )
+
+        d = space.n_variables * space.n_dimensions
+        self.lb = np.repeat(np.ravel(space.lb), space.n_dimensions)
+        self.ub = np.repeat(np.ravel(space.ub), space.n_dimensions)
+
+        # Learning rates and damping
+        self.c_r = 1 / 12
+        self.c_p = 2 / (d + 2)
+        self.c_cov = 2 / (d**2 + 6)
+        self.damping = 1 + d / 2
+
+        # Target and threshold of the success rate
+        self.r_target = 2 / 11
+        self.r_threshold = 0.44
+
+        # State of the solvers. Covariances are kept as factors, C = A @ A.T
+        self.steps = np.full(n, np.max(self.ub - self.lb) / 2)
+        self.r = np.full(n, self.r_threshold)
+        self.p = np.zeros((n, d))
+        self.A = np.tile(np.eye(d), (n, 1, 1))
+        self.A_inv = self.A.copy()
+
+        # Reference point
+        self.z = np.full(space.n_objectives, np.inf)
+
+        norm = np.linalg.norm(self.weight_vectors, axis=1, keepdims=True)
+        self._directions = self.weight_vectors / norm
+
+    def _aggregate(self, F: np.ndarray, subproblems: Any = slice(None)) -> np.ndarray:
+        """Evaluates each row of `F` on the corresponding subproblem."""
+
+        return self.decomposition_function(
+            F, self.weight_vectors[subproblems], np, z=self.z
+        )
+
+    def _update_solvers(self, y: np.ndarray, success: np.ndarray) -> None:
+        """Updates success rates, evolution paths, covariances and step sizes.
+
+        Args:
+            y: Sampled steps, (offspring - mean) / step size, with shape (N, d).
+            success: Whether each offspring improved its own subproblem.
+
+        """
+
+        self.r = (1 - self.c_r) * self.r + self.c_r * success
+
+        # The path is stalled when the success rate is high
+        stalled = self.r[success] >= self.r_threshold
+        decay = self.c_p * (2 - self.c_p)
+
+        p = (1 - self.c_p) * self.p[success]
+        p += np.where(stalled, 0.0, np.sqrt(decay))[:, None] * y[success]
+        self.p[success] = p
+
+        # C <- alpha * C + c_cov * p @ p.T, applied to the factor and its inverse
+        alpha = 1 - self.c_cov + np.where(stalled, self.c_cov * decay, 0.0)
+        A, A_inv = self.A[success], self.A_inv[success]
+
+        v = np.einsum("nij,nj->ni", A_inv, p)
+        norm = np.maximum(np.sum(v**2, axis=1), 1e-300)
+        root = np.sqrt(1 + self.c_cov / alpha * norm)
+        scale = np.sqrt(alpha)[:, None, None]
+
+        Av = np.einsum("nij,nj->ni", A, v) * ((root - 1) / norm)[:, None]
+        vA = np.einsum("ni,nij->nj", v, A_inv) * ((1 - 1 / root) / norm)[:, None]
+
+        self.A[success] = scale * (A + Av[:, :, None] * v[:, None, :])
+        self.A_inv[success] = (A_inv - v[:, :, None] * vA[:, None, :]) / scale
+
+        self.steps = self.steps * np.exp(
+            (self.r - self.r_target) / (1 - self.r_target) / self.damping
+        )
+
+    def _inject(
+        self, means: np.ndarray, F: np.ndarray, X: np.ndarray, F_new: np.ndarray
+    ) -> None:
+        """Replaces, in place, each mean by the best offspring of its subproblem.
+
+        Args:
+            means: Means of the solvers, with shape (N, d).
+            F: Objective values of the means, with shape (N, M).
+            X: Repaired offspring, with shape (N, d).
+            F_new: Objective values of the offspring, with shape (N, M).
+
+        """
+
+        # Each offspring belongs to the subproblem with the closest direction
+        owners = np.argmax((F_new - self.z) @ self._directions.T, axis=1)
+        fitness = self._aggregate(F_new, owners)
+
+        order = np.lexsort((fitness, owners))
+        subproblems, first = np.unique(owners[order], return_index=True)
+        best = order[first]
+
+        is_better = fitness[best] < self._aggregate(F[subproblems], subproblems)
+        means[subproblems[is_better]] = X[best[is_better]]
+        F[subproblems[is_better]] = F_new[best[is_better]]
+
+    def update(self, space: _MultiObjectiveSpace, function: Function) -> None:
+        """Updates the population using (1+1)-MOEA/D-CMA.
+
+        Args:
+            space: Space containing agents and update-related information.
+            function: Function to evaluate the fitness of the agents.
+
+        """
+
+        shape = space.agents[0].position.shape
+        means = np.array(
+            [agent.position.ravel() for agent in space.agents], dtype=float
+        )
+        F = np.array([np.ravel(agent.fit) for agent in space.agents], dtype=float)
+
+        # Samples, repairs and evaluates one offspring per subproblem
+        y = np.einsum("nij,nj->ni", self.A, np.random.standard_normal(means.shape))
+        samples = means + self.steps[:, None] * y
+        X = np.clip(samples, self.lb, self.ub)
+        F_new = np.array([np.ravel(function(x.reshape(shape))) for x in X])
+
+        self.z = np.min([self.z, F.min(axis=0), F_new.min(axis=0)], axis=0)
+
+        # Model update, where offspring out of the bounds are penalized
+        violation = np.sum((samples - X) ** 2, axis=1)
+        fitness = self._aggregate(F_new) + self.penalty * violation
+        success = fitness < self._aggregate(F)
+
+        self._update_solvers(y, success)
+        means[success], F[success] = X[success], F_new[success]
+
+        self._inject(means, F, X, F_new)
+
+        for agent, mean, fit in zip(space.agents, means, F):
+            agent.position = mean.reshape(shape)
+            agent.fit = fit
+
+        self._mark_evaluated(space, function)
