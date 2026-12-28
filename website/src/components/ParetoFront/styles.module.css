@@ -1,0 +1,145 @@
+.front {
+  --front-mark: #257de0;
+  --front-ink: #191919;
+  --front-grid: #dcdcdc;
+  --front-surface: #ffffff;
+
+  margin: 1rem 0 1.5rem;
+  padding: 0.75rem;
+  border: 1px solid var(--ifm-color-emphasis-300);
+  border-radius: 8px;
+  background: var(--front-surface);
+}
+
+:global([data-theme='dark']) .front {
+  --front-mark: #338ced;
+  --front-ink: #efefef;
+  --front-grid: #3f3f3f;
+  --front-surface: #191919;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  min-height: 2rem;
+}
+
+.group {
+  display: inline-flex;
+}
+
+.right {
+  margin-left: auto;
+}
+
+.controls button,
+.controls select {
+  height: 2rem;
+  padding: 0 0.7rem;
+  border: 1px solid var(--ifm-color-emphasis-300);
+  background: transparent;
+  color: var(--front-ink);
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.controls select {
+  border-radius: 6px;
+}
+
+.controls option {
+  background: var(--front-surface);
+}
+
+.group button + button {
+  margin-left: -1px;
+}
+
+.group button:first-child {
+  border-radius: 6px 0 0 6px;
+}
+
+.group button:last-child {
+  border-radius: 0 6px 6px 0;
+}
+
+.controls button:hover {
+  background: var(--ifm-color-emphasis-100);
+}
+
+.controls button[aria-pressed='true'] {
+  background: var(--ifm-color-emphasis-200);
+  font-weight: 600;
+}
+
+.plot {
+  position: relative;
+}
+
+.plot canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  /* Vertical swipes still scroll the page on touch screens */
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.plot canvas:active {
+  cursor: grabbing;
+}
+
+.plot canvas:focus-visible {
+  outline: 2px solid var(--front-mark);
+  border-radius: 4px;
+}
+
+.message {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  pointer-events: none;
+  /* Fronts that load quickly do not flash the message */
+  animation: appear 0.2s 0.4s both;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+.tooltip {
+  position: absolute;
+  z-index: 1;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--ifm-color-emphasis-300);
+  border-radius: 6px;
+  background: var(--front-surface);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  color: var(--front-ink);
+  font-size: 0.8rem;
+  line-height: 1.3rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.tooltip span {
+  display: inline-block;
+  min-width: 1.6rem;
+  color: var(--ifm-color-emphasis-700);
+  font-style: italic;
+}
+
+.front figcaption {
+  margin-top: 0.5rem;
+  color: var(--ifm-color-emphasis-700);
+  font-size: 0.85rem;
+}

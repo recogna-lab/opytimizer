@@ -22,7 +22,7 @@ Opytimizer is designed around modular, decoupled blocks to ensure extensibility 
 * **`Callbacks`**: Hook into the optimization pipeline to checkpoint, discretize, or track the task.
 * **`History`**: Stores agents, best agents, Pareto fronts, and metric values across iterations.
 * **`Hyper-Heuristics`**: High-level optimizers that select, adapt, or generate low-level optimizers.
-* **`Benchmarks`**: Test problems from the literature (single-objective, CEC 2022, ZDT, DTLZ, WFG and ZCAT), with their known optima and true Pareto fronts.
+* **`Benchmarks`**: Test problems from the literature (single-objective, CEC 2022, ZDT, DTLZ, WFG, ZCAT and the real-world suites CEC 2011, CEC 2020 RC and RE), with their known optima and true Pareto fronts.
 
 ## Runner Options
 

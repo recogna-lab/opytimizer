@@ -1,3 +1,5 @@
 include README.md
 include LICENSE
+recursive-include opytimizer/benchmarks/data/cec2011 *.txt
 recursive-include opytimizer/benchmarks/data/cec2022 *.txt
+recursive-include opytimizer/benchmarks/data/re *.npz *.txt

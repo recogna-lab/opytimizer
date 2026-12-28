@@ -7,6 +7,7 @@ import numpy as np
 import opytimizer.utils.exception as e
 from opytimizer.core import Agent
 from opytimizer.visualization._core import fields as F
+from opytimizer.visualization._core._plots.multi_objective import _parallel
 from opytimizer.visualization._core.transfer import agents_to_matrix, to_numpy
 
 
@@ -37,10 +38,7 @@ def extract_data(
                 f"Input matrix must be 2D with shape (N, M), got shape {fitness_matrix.shape}."
             )
 
-        n_obj = fitness_matrix.shape[1]
-
-        if n_obj not in (2, 3):
-            raise e.ValueError(f"This plot supports 2D or 3D fitness, got {n_obj}D.")
+        n_obj = _parallel.validate_objectives([fitness_matrix])
 
         if F.wants(fmap, "fitness"):
             result["fitness"] = fitness_matrix
@@ -51,6 +49,11 @@ def extract_data(
                 f"Obj {i+1}" for i in range(n_obj)
             ]
 
+        if n_obj > _parallel.MAX_SCATTER_OBJECTIVES:
+            result["figsize"] = _parallel.figure_size(n_obj)
+
+    if F.wants(fmap, "normalize"):
+        result["normalize"] = kwargs.get("normalize", True)
     if F.wants(fmap, "title"):
         result["title"] = kwargs.get("title", "Solutions")
     if F.wants(fmap, "color"):
@@ -61,6 +64,10 @@ def extract_data(
 
 def draw_mpl(ax, data: Dict) -> None:
     fit = data["fitness"]
+
+    if data["n_obj"] > _parallel.MAX_SCATTER_OBJECTIVES:
+        _parallel.draw_mpl(ax, [fit], [data["color"]], data, data["labels"])
+        return
 
     if data["n_obj"] == 2:
         ax.scatter(fit[:, 0], fit[:, 1], c=data["color"], edgecolors="k", zorder=3)
@@ -83,6 +90,12 @@ def draw_ply(fig, data: Dict) -> None:
     import plotly.graph_objects as go
 
     fit = data["fitness"]
+
+    if data["n_obj"] > _parallel.MAX_SCATTER_OBJECTIVES:
+        _parallel.draw_ply(fig, fit, data["color"], data, data["labels"])
+        return
+
+    fig.update_layout(title=data["title"])
     marker = dict(color=data["color"], size=8, line=dict(width=1, color="black"))
 
     if data["n_obj"] == 2:

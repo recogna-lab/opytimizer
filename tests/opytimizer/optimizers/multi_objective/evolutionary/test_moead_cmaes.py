@@ -61,7 +61,8 @@ def _reference_cma(mean, X, sigma, mu, generations):
         hs = norm / np.sqrt(1 - (1 - cs) ** (2 * (g + 1))) < (1.4 + 2 / (d + 1)) * chi
         pc = (1 - cc) * pc + hs * np.sqrt(cc * (2 - cc) * mueff) * step
         rank_mu = sum(
-            w[i] * np.outer(X[g][i] - old, X[g][i] - old) / sigma**2 for i in range(mu)
+            w[i] * np.outer(X[g][i] - old, X[g][i] - old) / sigma**2
+            for i in range(mu)
         )
         C = (
             (1 - c1 - cmu) * C

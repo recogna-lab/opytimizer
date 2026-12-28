@@ -1,7 +1,19 @@
+import re
+
 from setuptools import find_packages, setup
 
-with open("README.md", "r") as f:
+REPOSITORY = "https://github.com/recogna-lab/opytimizer"
+
+with open("README.md", "r", encoding="utf-8") as f:
     long_description = f.read()
+
+# PyPI does not resolve paths relative to the repository
+long_description = re.sub(
+    r'(src|srcset)="(?!https?:)', rf'\1="{REPOSITORY}/raw/main/', long_description
+)
+long_description = re.sub(
+    r"\]\((?!https?:|#)", f"]({REPOSITORY}/blob/main/", long_description
+)
 
 setup(
     name="opytimizer",
@@ -13,6 +25,7 @@ setup(
     author_email="d.rodrigues@unesp.br",
     url="https://github.com/recogna-lab/opytimizer",
     license="Apache 2.0",
+    python_requires=">=3.10",
     install_requires=[
         "coverage>=5.5",
         "dill>=0.3.4",
@@ -42,8 +55,6 @@ setup(
         "Intended Audience :: Education",
         "Intended Audience :: Science/Research",
         "License :: OSI Approved :: Apache Software License",
-        "Programming Language :: Python :: 3.8",
-        "Programming Language :: Python :: 3.9",
         "Programming Language :: Python :: 3.10",
         "Programming Language :: Python :: 3.11",
         "Programming Language :: Python :: 3.12",
@@ -53,7 +64,13 @@ setup(
         "Topic :: Software Development :: Libraries :: Python Modules",
     ],
     packages=find_packages(),
-    # Shift vectors, rotation matrices and shuffles of the CEC benchmark suites
-    package_data={"opytimizer.benchmarks": ["data/cec2022/*.txt"]},
+    # Tables of the CEC suites and approximated Pareto fronts of the RE suite
+    package_data={
+        "opytimizer.benchmarks": [
+            "data/cec2011/*.txt",
+            "data/cec2022/*.txt",
+            "data/re/*",
+        ]
+    },
     include_package_data=True,
 )

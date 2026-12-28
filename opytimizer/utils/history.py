@@ -39,6 +39,23 @@ class History:
 
         self._save_agents = save_agents
 
+    @staticmethod
+    def _snapshot(position: Any) -> Any:
+        """Takes a snapshot of a position, which does not change along with the agent.
+
+        Args:
+            position: Array, or structure (tree or graph) without an array form.
+
+        Returns:
+            (Any): Nested list with the values of an array, or a copy of the structure.
+
+        """
+
+        if hasattr(position, "tolist"):
+            return position.tolist()
+
+        return position.copy()
+
     def _parse(self, key: str, value: Any) -> Union[List[Any], Tuple[List[Any], float]]:
         """Parses incoming values with specified formats.
 
@@ -53,15 +70,15 @@ class History:
 
         if key == "agents":
             # Returns a list of tuples (position, fit)
-            return [(v.position.tolist(), v.fit) for v in value]
+            return [(self._snapshot(v.position), v.fit) for v in value]
 
         if key == "best_agent":
             # Returns a tuple (position, fit)
-            return (value.position.tolist(), value.fit)
+            return (self._snapshot(value.position), value.fit)
 
         if key == "local_position":
             # Returns a list of local positions
-            return [v.tolist() for v in value]
+            return [self._snapshot(v) for v in value]
 
     def dump(self, **kwargs) -> None:
         """Dumps keyword pairs into self-class attributes."""

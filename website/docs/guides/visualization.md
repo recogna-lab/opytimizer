@@ -10,11 +10,13 @@ Learn how to plot convergence curves, Pareto fronts, and population distribution
 ## Available Plots
 
 * **`plot_convergence`**: Compares the best fitness of single-objective optimizers over the iterations.
-* **`plot_agents`**: Plots a set of agents (e.g., the Pareto front) in a 2D or 3D objective space.
+* **`plot_agents`**: Plots the objectives of a set of agents (e.g., the Pareto front).
 * **`plot_pareto_front_evolution`**: Plots the Pareto front at specific iterations.
 * **`plot_pareto_front_comparison`**: Compares the final Pareto fronts of multiple optimizers.
 * **`plot_population_distribution_histogram`**: Plots the distribution of an objective over the population.
 * **`plot_graph`**: Plots a `Tree` or a `Graph`, such as the best Genetic Programming solution.
+
+The three plots of multi-objective populations (`plot_agents`, `plot_pareto_front_evolution` and `plot_pareto_front_comparison`) adapt to the number of objectives: scatter plots for 2 and 3 objectives, and [parallel coordinates](#many-objective-plots) for more than 3.
 
 Every plot accepts a `backend` argument (`"matplotlib"` or `"plotly"`) and returns an object with `show()` and `save(path)` methods.
 
@@ -125,3 +127,51 @@ plot_pareto_front_evolution(
     iterations=[1, 25, 50, 75, 100],
 ).show()
 ```
+
+## Many-Objective Plots
+
+With more than 3 objectives, the same functions draw parallel coordinates: each objective is a vertical axis, and each solution is a line that crosses the axes at the values of its objectives.
+
+```python
+import numpy as np
+
+from opytimizer import Opytimizer
+from opytimizer.benchmarks import DTLZ7
+from opytimizer.core import Function
+from opytimizer.core.stopping import MaxIterations
+from opytimizer.optimizers.multi_objective.evolutionary import NSGA2, RVEA
+from opytimizer.spaces import SearchSpace
+from opytimizer.utils.reference_vectors import das_dennis
+from opytimizer.visualization import plot_agents, plot_pareto_front_comparison
+
+n_generations = 60
+
+problem = DTLZ7(n_objectives=5)
+reference_vectors, n_agents = das_dennis(n_objectives=5, n_partitions=4)
+
+fronts = []
+for optimizer in [
+    NSGA2(),
+    RVEA(reference_vectors=reference_vectors, max_generations=n_generations),
+]:
+    np.random.seed(0)
+
+    space = SearchSpace(
+        n_agents, problem.n_variables, problem.n_objectives, problem.lower_bound, problem.upper_bound
+    )
+    opt = Opytimizer(space, optimizer, Function(problem))
+    opt.start(MaxIterations(n_generations))
+
+    fronts.append(opt.space.pareto_front)
+
+# A single population
+plot_agents(fronts[0], title="NSGA-II: DTLZ7, 5 objectives").show()
+
+# Two populations, one color for each
+plot_pareto_front_comparison(*fronts, labels=["NSGA-II", "RVEA"]).show()
+```
+
+![Pareto fronts of NSGA-II and RVEA on DTLZ7 with 5 objectives, in parallel coordinates](/img/parallel_coordinates.png)
+
+* **Scale of the axes**: by default, each axis goes from the lowest to the highest value of its objective, shown at its ends. Use `normalize=False` to draw all objectives in the same scale.
+* **Interaction**: with `backend="plotly"`, drag along an axis of `plot_agents` to select a range of values, or drag its name to reorder the axes. In the other two plots, click on the legend to hide a population.

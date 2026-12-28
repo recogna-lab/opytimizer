@@ -37,7 +37,7 @@ Where $\lambda$ is the `penalty` factor.
 
 ## Benchmark Problems
 
-The `opytimizer.benchmarks` package provides ready-made objective functions from the literature (classic single-objective functions, CEC 2022, ZDT, DTLZ, WFG and ZCAT). They are callables, so they are wrapped by `Function` like any other function:
+The `opytimizer.benchmarks` package provides ready-made objective functions from the literature (classic single-objective functions, CEC 2022, ZDT, DTLZ, WFG and ZCAT, and three suites of real-world problems). They are callables, so they are wrapped by `Function` like any other function:
 
 ```python
 from opytimizer.benchmarks import Rastrigin

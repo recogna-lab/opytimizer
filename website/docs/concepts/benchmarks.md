@@ -5,7 +5,9 @@ title: Benchmark Problems
 
 # Benchmark Problems
 
-The `opytimizer.benchmarks` package provides test problems from the literature, ready to be plugged into any optimizer. It covers classic single-objective functions, the CEC 2022 competition suite and four scalable multi- and many-objective families: ZDT, DTLZ, WFG and ZCAT.
+The `opytimizer.benchmarks` package provides test problems from the literature, ready to be plugged into any optimizer. It covers classic single-objective functions, the CEC 2017 and CEC 2022 competition suites, four scalable multi- and many-objective families (ZDT, DTLZ, WFG and ZCAT) and three suites of real-world problems (RE, CEC 2011 and CEC 2020 RC).
+
+This page explains how the package works. The mathematical definition of every problem, with its Pareto front, is in [Benchmark Definitions](../benchmarks/index.md).
 
 ```python
 from opytimizer.benchmarks import Rastrigin, CEC2022F4, ZDT1, DTLZ2, WFG4, ZCAT3
@@ -19,7 +21,7 @@ Every benchmark follows the same contract:
 * **It is configured by the user.** The number of variables (and of objectives, for scalable families) is chosen at construction time. Defaults follow the values recommended by the original papers.
 * **It runs on the backend of its `env`.** Passing `env=Environment("cupy", ...)` evaluates the problem on the GPU. Without an `env`, it runs on NumPy with `float64`. CuPy is only imported when a CuPy environment is actually used, so the package works on machines without it.
 * **It exposes its search domain.** `lower_bound` and `upper_bound` are lists that can be passed straight to `SearchSpace`.
-* **It knows its optimum.** Single-objective problems expose `optimal_value` and `optimal_solution()`; multi-objective problems expose `pareto_front()`.
+* **It knows its optimum.** Single-objective problems expose `optimal_value` and `optimal_solution()`; multi-objective problems expose `pareto_front()`. The optima of the [real-world problems](../benchmarks/index.md#real-world-problems) are generally unknown, so they expose the best value reported for them.
 
 ```python
 from opytimizer.benchmarks import DTLZ2
@@ -57,7 +59,7 @@ Agent-by-agent optimizers (the standard, non-tensorized ones) should use a NumPy
 
 ## Single-Objective Functions
 
-Classic n-dimensional functions in their standard (non-shifted) form. Each one accepts `n_variables` (default `30`) and optional `lower_bound` / `upper_bound`, which replace the standard domain below.
+Classic n-dimensional functions in their standard (non-shifted) form. Each one accepts `n_variables` (default `30`) and optional `lower_bound` / `upper_bound`, which replace the standard domain below. Their formulas are in [Classic Functions](../benchmarks/classic.md).
 
 | Class | Domain | $f^*$ | $x^*$ | Features |
 | --- | --- | --- | --- | --- |
@@ -98,7 +100,7 @@ problem(problem.optimal_solution())  # 0.0
 
 ## CEC 2022 Suite
 
-The twelve functions of the CEC 2022 competition on single-objective bound-constrained optimization, `CEC2022F1` to `CEC2022F12`. They are shifted and rotated versions (or hybrid and composition combinations) of the base functions above, defined on $[-100, 100]^D$:
+The twelve functions of the CEC 2022 competition on single-objective bound-constrained optimization, `CEC2022F1` to `CEC2022F12`. They are shifted and rotated versions (or hybrid and composition combinations) of the base functions above, defined on $[-100, 100]^D$ and described in [CEC 2022 Suite](../benchmarks/cec2022.md):
 
 | Class | Type | Base function(s) | $f^*$ |
 | --- | --- | --- | --- |
@@ -120,6 +122,10 @@ The twelve functions of the CEC 2022 competition on single-objective bound-const
 * **Data**: the shift vectors, rotation matrices and shuffles ship with the package and are only read when a problem is first evaluated.
 * **Reference code**: the implementation follows the organizers' C code, which was used to compute the published results of the competition. Where the code differs from the technical report, the code is followed (the differences are documented in the module docstring).
 
+## CEC 2017 Suite
+
+The functions of the CEC 2017 competition, `CEC2017F1` and `CEC2017F3` to `CEC2017F30`, follow the same conventions, with $D$ up to 100. Their official data is downloaded the first time that a problem is created. See [CEC 2017 Suite](../benchmarks/cec2017.md) for their definitions.
+
 ## Multi- and Many-Objective Families
 
 | Family | Problems | Objectives | Variables (default) | Front shapes |
@@ -133,9 +139,13 @@ ZDT5 is not included, since it is defined over binary strings.
 
 ### ZDT
 
+Definitions and fronts: [ZDT Suite](../benchmarks/zdt.md).
+
 Bi-objective problems in which $f_1$ depends on $x_1$ only and $f_2 = g(x_2, \dots, x_n)\, h(f_1, g)$. ZDT4 has $21^9$ local fronts and ZDT6 a non-uniform density of solutions along its front.
 
 ### DTLZ
+
+Definitions and fronts: [DTLZ Suite](../benchmarks/dtlz.md).
 
 Scalable problems where the first $M - 1$ variables set the position on the front and the remaining $k$ variables set the distance $g$ to it.
 
@@ -152,6 +162,8 @@ problem = DTLZ1(n_objectives=5)  # n_variables = 5 + 5 - 1 = 9
 
 ### WFG
 
+Definitions and fronts: [WFG Suite](../benchmarks/wfg.md).
+
 The Walking Fish Group toolkit maps $z_i \in [0, 2i]$ to the objectives through chains of shift, bias and reduction transformations. The first `k` variables are position-related and the remaining `l = n_variables - k` are distance-related.
 
 * `k` must be a multiple of `n_objectives - 1`.
@@ -164,6 +176,8 @@ problem = WFG9(n_variables=24, n_objectives=3, k=4)
 ```
 
 ### ZCAT
+
+Definitions and fronts: [ZCAT Suite](../benchmarks/zcat.md).
 
 Recent scalable problems in which every objective is $f_i = i^2\,(F_i + Z_i)$, where $F_i$ shapes the front and $Z_i$ measures the distance to it. Decision variables are defined on $x_i \in [-i/2, i/2]$, and every problem exposes the features of the original suite:
 

@@ -13,6 +13,8 @@ When `save_history=True` is passed to `Opytimizer`, the state of the task is dum
 
 The `get_convergence()` method reshapes these lists into arrays of positions and fitness values.
 
+In tree and graph spaces, such as those of Genetic Programming, each position is a copy of the structure itself, which can be evaluated, printed or passed to `plot_graph`.
+
 ## Example Code
 
 ```python

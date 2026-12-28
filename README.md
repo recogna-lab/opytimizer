@@ -1,271 +1,208 @@
-# Opytimizer: A Nature-Inspired Python Optimizer
-
 <div align="center">
-    <img src="assets/logo.png" width="300">
-</div>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png">
+  <img src="assets/logo.png" width="180" alt="Opytimizer logo">
+</picture>
+
+# Opytimizer
+
+**From evolution strategies to many-objective optimization. One API, from CPU to GPU.**
 
 [![Latest release](https://img.shields.io/github/release/recogna-lab/opytimizer.svg)](https://github.com/recogna-lab/opytimizer/releases)
 [![DOI](http://img.shields.io/badge/DOI-10.5281/zenodo.4594294-006DB9.svg)](https://doi.org/10.5281/zenodo.4594294)
 [![Build status](https://img.shields.io/github/actions/workflow/status/recogna-lab/opytimizer/build-publish-to-pypi.yml?branch=main)](https://github.com/recogna-lab/opytimizer/actions/workflows/build-publish-to-pypi.yml)
 [![Open issues](https://img.shields.io/github/issues/recogna-lab/opytimizer.svg)](https://github.com/recogna-lab/opytimizer/issues)
 [![License](https://img.shields.io/github/license/recogna-lab/opytimizer.svg)](https://github.com/recogna-lab/opytimizer/blob/main/LICENSE)
+![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)
 
-## Welcome to Opytimizer.
-Did you ever reach a bottleneck in your computational experiments? Are you tired of selecting suitable parameters for a chosen technique? If yes, Opytimizer is the real deal! This package provides an easy-to-go implementation of meta-heuristic optimizations, supporting both single and multi-objective problems. From agents to search space, from internal functions to external communication, from single to multiple objectives, we will foster all research related to optimizing stuff.
+[Documentation](https://recogna-lab.github.io/opytimizer/docs) ·
+[Quick start](#quick-start) ·
+[Choosing a method](#which-optimizer-should-i-use) ·
+[Benchmarks](https://recogna-lab.github.io/opytimizer/docs/benchmarks) ·
+[Examples](examples)
 
-Use Opytimizer if you need a library or wish to:
-* Create your optimization algorithm;
-* Design or use pre-loaded optimization tasks, including built-in benchmark suites (classic functions, CEC 2022, ZDT, DTLZ, WFG and ZCAT);
-* Run the same experiments on CPU (NumPy) or GPU (CuPy);
-* Mix-and-match different strategies to solve your problem;
-* Because it is fun to optimize things.
+<img src="assets/showcase.gif" width="820" alt="PSO searching for the minimum of the Rastrigin function, and RVEA converging to the Pareto front of DTLZ2">
 
-Read the docs at [recogna-lab.github.io](https://recogna-lab.github.io/opytimizer/).
+</div>
 
-Opytimizer is compatible with: **Python 3.8+**.
-
----
-
-## Package guidelines
-
-1. The very first information you need is in the very **next** section.
-2. **Installing** is also easy if you wish to read the code and bump yourself into, follow along.
-3. Note that there might be some **additional** steps in order to use our solutions.
-4. If there is a problem, please do not **hesitate**, call us.
-5. Finally, we focus on **minimization**. Take that in mind when designing your problem.
-
----
-
-## Citation
-
-If you use Opytimizer to fulfill any of your needs, please cite us:
-
-```BibTex
-@misc{rosa2019opytimizer,
-    title={Opytimizer: A Nature-Inspired Python Optimizer},
-    author={Gustavo H. de Rosa and Douglas Rodrigues and João P. Papa},
-    year={2019},
-    eprint={1912.13002},
-    archivePrefix={arXiv},
-    primaryClass={cs.NE}
-}
-```
-
----
-
-## Getting started: 60 seconds with Opytimizer
-
-First of all. We have examples. Yes, they are commented. Just browse to `examples/`, chose your subpackage, and follow the example. We have high-level examples for most tasks we could think of and amazing integrations ([Learnergy](https://github.com/gugarosa/learnergy), [NALP](https://github.com/gugarosa/NALP), [OPFython](https://github.com/gugarosa/OPFython), [PyTorch](https://github.com/pytorch/pytorch), [Scikit-Learn](https://github.com/scikit-learn/scikit-learn), [Tensorflow](https://github.com/tensorflow/tensorflow)).
-
-Alternatively, if you wish to learn even more, please take a minute:
-
-Opytimizer is based on the following structure, and you should pay attention to its tree:
-
-```yaml
-- opytimizer
-    - benchmarks
-        - cec2017
-        - cec2022
-        - multi_objective
-            - dtlz
-            - wfg
-            - zcat
-            - zdt
-        - single_objective
-    - core
-        - agent
-        - block
-        - cell
-        - environment
-        - function
-        - hyperheuristic
-        - node
-        - optimizer
-        - space
-        - stopping
-    - functions
-        - constrained
-        - multi_objective
-            - weighted
-    - hyperheuristics
-        - adaptive
-            - adaptive_hyperheuristic
-        - generation
-            - component_based
-        - hybrid
-            - hybrid_hyperheuristic
-        - selection
-            - selection_hyperheuristic
-        - adaptation_mechanism
-        - selection_strategy
-    - math
-        - aggregation
-        - distribution
-        - general
-        - hyper
-        - metrics
-        - random
-    - optimizers
-        - multi_objective
-            - evolutionary
-        - single_objective
-            - boolean
-            - evolutionary
-            - misc
-            - population
-            - science
-            - social
-            - swarm
-    - spaces
-        - boolean
-        - graph
-        - grid
-        - hyper_complex
-        - search
-        - tree
-    - utils
-        - callback
-        - constant
-        - exception
-        - history
-        - logging
-        - operators
-        - reference_vectors
-    - visualization
-        - convergence
-        - multi_objective
-        - surface
-```
-
-### Benchmarks
-
-Ready-to-use test problems from the literature: classic single-objective functions (Sphere, Rastrigin, Ackley, Rosenbrock, Schwefel, ...), the CEC 2022 suite, and the scalable ZDT, DTLZ, WFG and ZCAT multi- and many-objective families. Each problem chooses its number of variables (and objectives), runs on the NumPy or CuPy backend of its `Environment` and knows its optimum: `optimal_value` / `optimal_solution()` for single-objective problems and `pareto_front()` for multi-objective ones. CuPy is only imported when a CuPy environment is used.
-
-### Core
-
-Core is the core. Essentially, it is the parent of everything. You should find parent classes defining the basis of our structure. They should provide variables and methods that will help to construct other modules.
-
-### Functions
-
-Instead of using raw and straightforward functions, why not try this module? Compose high-level abstract functions or even new function-based ideas in order to solve your problems. Note that for now, we will only support multi-objective function strategies.
-
-### Hyperheuristics
-
-An adaptive framework designed to automate the selection and generation of optimization strategies, moving beyond fixed meta-heuristics to solve single and multi-objective problems.
-
-### Math
-
-Just because we are computing stuff does not means that we do not need math. Math is the mathematical package containing low-level math implementations. From random numbers to distribution generation, you can find your needs on this module. It also provides multi-objective performance metrics (`HV`, `MonteCarloHV`, `IGD`, `GD`, `Spread`, `ErrorRatio`, `R2` and `MaximumSpread`), which accept fronts from any backend; `HV` is exact for any number of objectives.
-
-### Optimizers
-
-This is why we are called Opytimizer. This is the heart of heuristics, where you can find a large number of meta-heuristics, optimization techniques, anything that can be called an optimizer. Please take a look at the [available optimizers](https://github.com/recogna-lab/opytimizer/wiki/Types-of-Optimizers).
-
-### Spaces
-
-One can see the space as the place that agents will update their positions and evaluate a fitness function. However, the newest approaches may consider a different type of space. Thinking about that, we are glad to support diverse space implementations.
-
-### Utils
-
-This is a utility package. Common things shared across the application should be implemented here. It is better to implement once and use as you wish than re-implementing the same thing repeatedly.
-
-### Visualization
-
-Everyone needs images and plots to help visualize what is happening, correct? This package will provide every visual-related method for you. Check a specific variable convergence, your fitness function convergence, plot benchmark function surfaces, and much more!
-
----
-
-## Installation
-
-We believe that everything has to be easy. Not tricky or daunting, Opytimizer will be the one-to-go package that you will need, from the first installation to the daily tasks implementing needs. If you may just run the following under your most preferred Python environment (raw, conda, virtualenv, whatever):
+Opytimizer is a Python library to **solve, compare and create** metaheuristics. It is made for those who need to optimize a function without gradients, for researchers who need a fair experiment, and for anyone with an idea for a new algorithm.
 
 ```bash
 pip install opytimizer
 ```
 
-Alternatively, if you prefer to install the bleeding-edge version, please clone this repository and use:
+It requires Python 3.10+. The GPU is optional, and needs [CuPy](https://docs.cupy.dev/en/stable/install.html).
 
-```bash
-pip install -e .
-```
+## Quick start
 
----
+A task has three pieces: a **space** (where to search), an **optimizer** (how to search) and a **function** (what to minimize).
 
-## Environment configuration
-
-Note that sometimes, there is a need for additional implementation. If needed, from here, you will be the one to know all of its details.
-
-### Ubuntu
-
-No specific additional commands are needed.
-
-### Windows
-
-No specific additional commands are needed.
-
-### MacOS
-
-No specific additional commands are needed.
-
----
-
-## How-To-Use: Minimal Single-Objective Example
-
-Take a look at a quick working example of Opytimizer for single-objective optimization. Note that we are not passing many extra arguments nor additional information to the procedure. For more complex examples, please check our `examples/` folder.
-
-```Python
+```python
 import numpy as np
 
 from opytimizer import Opytimizer
 from opytimizer.core import Function
+from opytimizer.core.stopping import MaxIterations
 from opytimizer.optimizers.single_objective.swarm import PSO
 from opytimizer.spaces import SearchSpace
-from opytimizer.core.stopping import MaxIterations
+
 
 def sphere(x):
-    return np.sum(x ** 2)
+    return np.sum(x**2)
 
-n_agents = 20
-n_variables = 2
-n_objectives = 1
-lower_bound = [-10, -10]
-upper_bound = [10, 10]
 
-space = SearchSpace(n_agents, n_variables, n_objectives, lower_bound, upper_bound)
-optimizer = PSO()
-function = Function(sphere)
+# 20 agents, 2 variables and 1 objective, between -10 and 10
+space = SearchSpace(20, 2, 1, [-10, -10], [10, 10])
 
-opt = Opytimizer(space, optimizer, function)
+opt = Opytimizer(space, PSO(), Function(sphere))
+opt.start(MaxIterations(100))
 
-stopping = MaxIterations(1000)
-
-opt.start(stopping_criteria=stopping)
+print(opt.space.best_agent.position, opt.space.best_agent.fit)
 ```
 
-The same task can use a built-in benchmark, which also provides its standard domain and its optimum:
+Opytimizer always **minimizes**. To maximize a function, return its negative value.
 
-```Python
+## What's inside
+
+| Family | Some of the methods |
+| --- | --- |
+| Evolutionary | GA, ES, EP, DE, CMA-ES, L-SHADE, L-SRTDE |
+| Swarm intelligence | PSO and its variants, ACO |
+| Probabilistic models | UMDA, Cross-Entropy Method |
+| Local and exhaustive search | Simulated Annealing, Hill Climbing, Grid Search |
+| Genetic Programming | Typed trees, for formulas and programs |
+| Multi and many objectives | NSGA-II, NSGA-III, SPEA2, MOEA/D (with DE and CMA-ES), RVEA, KnEA |
+| Hyper-heuristics | Selection, adaptive, hybrid and component-based |
+
+The [taxonomy](https://recogna-lab.github.io/opytimizer/docs/concepts/optimizers-taxonomy) lists them all. Around them, you will find:
+
+- **161 benchmark problems**, in 10 suites: classic functions, CEC 2017, CEC 2022, ZDT, DTLZ, WFG, ZCAT, and the real-world CEC 2011, CEC 2020 RC and RE. Each one is [documented with its equations](https://recogna-lab.github.io/opytimizer/docs/benchmarks), and the multi-objective ones have interactive Pareto fronts.
+- **6 types of search space**: real vectors, [boolean](https://recogna-lab.github.io/opytimizer/docs/guides/boolean-optimization), grids, [hypercomplex numbers](https://recogna-lab.github.io/opytimizer/docs/guides/hyper-complex-optimization), trees and graphs.
+- **CPU and GPU**: [tensorized optimizers](https://recogna-lab.github.io/opytimizer/docs/guides/gpu-acceleration) and benchmarks run on NumPy or CuPy, according to the `Environment`.
+- **Tools for experiments**: [quality metrics](https://recogna-lab.github.io/opytimizer/docs/guides/multi-objective-metrics) (exact hypervolume, IGD and others), histories, callbacks, [checkpoints](https://recogna-lab.github.io/opytimizer/docs/guides/checkpoints-and-resuming) and export to [IOHprofiler](https://recogna-lab.github.io/opytimizer/docs/guides/exporting-to-iohprofiler).
+- **Plots** in [Matplotlib or Plotly](https://recogna-lab.github.io/opytimizer/docs/guides/visualization), from convergence to parallel coordinates.
+
+## Compare algorithms fairly
+
+Stop by number of **evaluations**, instead of iterations, and every algorithm has the same budget, whatever its population size. Here, three of them run 10 times on a CEC 2022 function:
+
+```python
+import numpy as np
+
 from opytimizer import Opytimizer
-from opytimizer.benchmarks import Rastrigin
+from opytimizer.benchmarks import CEC2022F4
 from opytimizer.core import Function
-from opytimizer.core.stopping import MaxIterations
+from opytimizer.core.stopping import MaxEvaluations
+from opytimizer.optimizers.single_objective.evolutionary import CMAES, LSHADE
 from opytimizer.optimizers.single_objective.swarm import PSO
 from opytimizer.spaces import SearchSpace
 
-problem = Rastrigin(n_variables=10)
+BUDGET = 20_000
+problem = CEC2022F4(10)
 
-space = SearchSpace(30, problem.n_variables, 1, problem.lower_bound, problem.upper_bound)
-opt = Opytimizer(space, PSO(), Function(problem))
-opt.start(MaxIterations(500))
+# Number of agents and constructor of each algorithm
+algorithms = {
+    "PSO": (50, PSO),
+    "CMA-ES": (50, CMAES),
+    "L-SHADE": (180, lambda: LSHADE(MAX_NFE=BUDGET)),
+}
 
-print(f"Error: {float(opt.space.best_agent.fit) - problem.optimal_value}")
+for name, (n_agents, create) in algorithms.items():
+    errors = []
+    for seed in range(10):
+        np.random.seed(seed)
+        space = SearchSpace(n_agents, 10, 1, problem.lower_bound, problem.upper_bound)
+        opt = Opytimizer(
+            space, create(), Function(problem), enable_logging=False, show_progress=False
+        )
+        opt.start(MaxEvaluations(BUDGET))
+        errors.append(opt.space.best_agent.fit.item() - problem.optimal_value)
+
+    print(f"{name:8} median error: {np.median(errors):.2f}")
 ```
 
-## How-To-Use: Minimal Multi-Objective Example
+```text
+PSO      median error: 15.92
+CMA-ES   median error: 2.98
+L-SHADE  median error: 4.66
+```
 
-Here's a simple example of multi-objective optimization using the built-in ZDT1 benchmark and the NSGA-II algorithm, tracking the IGD against the true Pareto front:
+One function and default parameters are enough for an example, not for a conclusion: use a whole suite and a statistical test in your study.
 
-```Python
+## Create your own optimizer
+
+Inherit from `Optimizer` and write how the agents move. Evaluations, bounds, histories, plots and stopping criteria already work:
+
+```python
+import numpy as np
+
+from opytimizer.core import Optimizer
+
+
+class LocalSampling(Optimizer):
+    """Samples around the best solution, with steps that shrink over time."""
+
+    def __init__(self, params=None):
+        super().__init__()
+        self.sigma = 1.0
+        self.decay = 0.95
+        self.build(params)
+
+    def update(self, space):
+        for agent in space.agents:
+            noise = np.random.normal(0, self.sigma, agent.position.shape)
+            agent.position = space.best_agent.position + noise
+        self.sigma *= self.decay
+```
+
+Use it as any other: `Opytimizer(space, LocalSampling({"sigma": 2.0}), function)`. The [complete guide](https://recogna-lab.github.io/opytimizer/docs/guides/custom-optimizer) explains the other methods that you can override.
+
+## Gallery
+
+| | |
+| :---: | :---: |
+| <img src="assets/gallery_front.png" width="400" alt="Pareto front with 3 objectives"><br>Pareto front in 3D | <img src="assets/gallery_many.png" width="400" alt="Fronts with 6 objectives in parallel coordinates"><br>Six objectives in parallel coordinates |
+| <img src="assets/gallery_convergence.png" width="400" alt="Convergence of PSO, DE and CMA-ES"><br>Convergence of several optimizers | <img src="assets/gallery_tree.png" width="400" alt="Expression tree"><br>Formula found by Genetic Programming |
+
+These images, and the animation at the top, come from [this script](website/scripts/generate_showcase.py).
+
+## Which optimizer should I use?
+
+No optimizer is the best one for every problem, but these are reasonable starting points:
+
+| Your problem | Try first | Guide |
+| --- | --- | --- |
+| Continuous variables | `DE`, `PSO`, `CMAES` | [Standard optimization](https://recogna-lab.github.io/opytimizer/docs/guides/standard-optimization) |
+| Continuous, limited number of evaluations | `LSHADE`, `LSRTDE` | [Stopping criteria](https://recogna-lab.github.io/opytimizer/docs/concepts/stopping-criteria) |
+| Binary variables | `UMDA`, `BPSO` | [Boolean optimization](https://recogna-lab.github.io/opytimizer/docs/guides/boolean-optimization) |
+| Constraints | Any optimizer, with `ConstrainedFunction` | [Constrained optimization](https://recogna-lab.github.io/opytimizer/docs/guides/constrained-optimization) |
+| 2 or 3 objectives | `NSGA2`, `SPEA2`, `MOEAD` | [Multi-objective optimization](https://recogna-lab.github.io/opytimizer/docs/guides/multi-objective-optimization) |
+| More than 3 objectives | `NSGA3`, `RVEA`, `KnEA` | [Decomposition](https://recogna-lab.github.io/opytimizer/docs/guides/multi-objective-decomposition) |
+| Formulas and programs | `GP`, `GSGP` | [Genetic Programming](https://recogna-lab.github.io/opytimizer/docs/guides/genetic-programming) |
+| Large populations on the GPU | `PSOTensor`, `LSHADETensor`, `NSGA2Tensor` | [GPU acceleration](https://recogna-lab.github.io/opytimizer/docs/guides/gpu-acceleration) |
+
+## A note on metaphor-based algorithms
+
+> **The presence of an algorithm in Opytimizer is neither an endorsement nor a recommendation.**
+
+The literature has a large number of algorithms described by metaphors of animals, physical phenomena and social behavior, cataloged by the [Evolutionary Computation Bestiary](https://fcampelo.github.io/EC-Bestiary/). The metaphor itself is not the problem: PSO also came from one, and is now established and studied mathematically. The problem is when it hides known ideas behind a new vocabulary, or replaces the evidence that the method works.
+
+Many of the original papers have ambiguous formulations and no public code, and an executable version makes it easier to recognize a known method in disguise and to compare it with established ones. Where a paper is ambiguous, our code is one interpretation of it.
+
+If you are choosing a method, prefer the ones in [the table above](#which-optimizer-should-i-use). If you are studying a metaphor-based one, compare it with them under the same budget. We recommend reading:
+
+* K. Sörensen. *Metaheuristics—the metaphor exposed*. International Transactions in Operational Research (2015). [doi:10.1111/itor.12001](https://doi.org/10.1111/itor.12001)
+* C. Aranha et al. *Metaphor-based metaheuristics, a call for action: the elephant in the room*. Swarm Intelligence (2022). [doi:10.1007/s11721-021-00202-9](https://doi.org/10.1007/s11721-021-00202-9)
+* C. L. Camacho-Villalón, M. Dorigo and T. Stützle. *Exposing the grey wolf, moth-flame, whale, firefly, bat, and antlion algorithms: six misleading optimization techniques inspired by bestial metaphors*. International Transactions in Operational Research (2023). [doi:10.1111/itor.13176](https://doi.org/10.1111/itor.13176)
+* F. Campelo and C. Aranha. *Lessons from the Evolutionary Computation Bestiary*. Artificial Life (2023). [doi:10.1162/artl_a_00402](https://doi.org/10.1162/artl_a_00402)
+
+## More examples
+
+<details>
+<summary><b>Multi-objective optimization, with metrics and plots</b></summary>
+
+```python
 from opytimizer import Opytimizer
 from opytimizer.benchmarks import ZDT1
 from opytimizer.core import Function
@@ -285,82 +222,29 @@ space = SearchSpace(
     lower_bound=problem.lower_bound,
     upper_bound=problem.upper_bound,
 )
-
-# SBX (eta = 20, gene_rate = 0.5) is the default crossover
 optimizer = NSGA2(mutation_operator=PolynomialMutation(rate=1 / problem.n_variables))
-function = Function(problem)
 
-opt = Opytimizer(space, optimizer, function, save_history=True)
-
+opt = Opytimizer(space, optimizer, Function(problem), save_history=True)
 opt.start(MaxIterations(250), metrics=[IGD(problem.pareto_front(500))])
 
 print(f"IGD: {opt.history.igd[-1]:.4f}")
 
-plot_agents(opt.space.pareto_front, title='NSGA-II: ZDT1 Pareto Front').show()
-
-plot_pareto_front_evolution(opt.history.pareto_front,
-                            title='NSGA-II: ZDT1 Pareto Front Evolution through generations',
-                            iterations=[50, 100, 150, 200, 250]).show()
+plot_agents(opt.space.pareto_front, title="NSGA-II: ZDT1").show()
+plot_pareto_front_evolution(
+    opt.history.pareto_front, iterations=[50, 100, 150, 200, 250]
+).show()
 ```
 
-The optimization process will generate a Pareto front, which can be visualized as follows:
+<img src="assets/pareto_front.png" width="400" alt="Final Pareto front"> <img src="assets/pareto_front_evolution.png" width="400" alt="Evolution of the Pareto front">
 
-<div align="center"> <img src="assets/pareto_front.png" width="400"> <p>Final Pareto Front</p> </div>
-<div align="center"> <img src="assets/pareto_front_evolution.png" width="400"> <p>Pareto Front Evolution</p> </div>
+</details>
 
----
+<details>
+<summary><b>The whole population on the GPU</b></summary>
 
-## How-To-Use: GPU-based Optimization Example
-```Python
-import cupy as cp
+It requires an NVIDIA GPU and [CuPy](https://docs.cupy.dev/en/stable/install.html). Use `Environment("numpy", "float32")` to run the same code on the CPU.
 
-from opytimizer import Opytimizer
-from opytimizer.core import Function
-from opytimizer.core import Environment
-from opytimizer.optimizers.single_objective.swarm import PSOCuda
-from opytimizer.spaces import SearchSpace
-from opytimizer.core.stopping import MaxIterations
-from opytimizer.visualization import plot_convergence
-
-cp.random.seed(42)
-
-
-def sphere(x):
-    # x shape = (n_agents, n_variables, n_dims) = (60, 10, 1)
-    return cp.sum(x ** 2, axis=(1, 2))
-
-
-n_agents = 60
-n_variables = 10
-n_objectives = 1
-lower_bound = [-10] * n_variables
-upper_bound = [10] * n_variables
-
-gpu_environment = Environment().set_backend('cupy').set_dtype('float32')
-
-space = SearchSpace(n_agents, n_variables, n_objectives,
-                    lower_bound, upper_bound, env=gpu_environment, tensorized=True)
-
-optimizer = PSOCuda()
-function = Function(sphere)
-
-opt = Opytimizer(space, optimizer, function, save_history=True)
-
-stopping = MaxIterations(1000)
-
-opt.start(stopping_criteria=stopping)
-
-plot_convergence(opt.history.best_agent,
-                title='PSO (CuPy) convergence',
-                labels=['PSO (CuPy - Raw Kernels)']
-                ).show()
-```
-
-## How-To-Use: GPU-based Multi-Objective Example
-
-Benchmarks run on the backend of their `Environment`, so a whole population is evaluated on the GPU at once. Metrics accept GPU fronts directly:
-
-```Python
+```python
 from opytimizer import Opytimizer
 from opytimizer.benchmarks import DTLZ2
 from opytimizer.core import Environment, Function
@@ -372,31 +256,57 @@ from opytimizer.spaces import SearchSpace
 env = Environment("cupy", "float32")
 problem = DTLZ2(n_objectives=3, env=env)
 
-space = SearchSpace(300, problem.n_variables, problem.n_objectives,
-                    problem.lower_bound, problem.upper_bound, env=env, tensorized=True)
+space = SearchSpace(
+    300,
+    problem.n_variables,
+    problem.n_objectives,
+    problem.lower_bound,
+    problem.upper_bound,
+    env=env,
+    tensorized=True,
+)
 
-opt = Opytimizer(space, NSGA2Tensor(), Function(problem), save_history=True,
-                 enable_logging=False, show_progress=False)
-
-opt.start(MaxIterations(250),
-          metrics=[IGD(problem.pareto_front(1000)), HV(reference_point=[1.1] * 3)],
-          metrics_every=25)
+opt = Opytimizer(space, NSGA2Tensor(), Function(problem), save_history=True)
+opt.start(
+    MaxIterations(250),
+    metrics=[IGD(problem.pareto_front(1000)), HV(reference_point=[1.1] * 3)],
+    metrics_every=25,
+)
 ```
 
-### Runner options
+</details>
 
-`Opytimizer` also accepts:
+<details>
+<summary><b>Integrations with machine learning libraries</b></summary>
 
-* `enable_logging=False`: silences the library logs (console and `opytimizer.log`) while the runner is created and during `start()`;
-* `show_progress=False`: disables the progress bars (useful for long benchmark studies).
+The [`examples/integrations`](examples/integrations) folder tunes models of [PyTorch](https://github.com/pytorch/pytorch), [Scikit-Learn](https://github.com/scikit-learn/scikit-learn), [TensorFlow](https://github.com/tensorflow/tensorflow), [Learnergy](https://github.com/gugarosa/learnergy), [NALP](https://github.com/gugarosa/NALP) and [OPFython](https://github.com/gugarosa/OPFython).
 
-### Notes on the evolutionary operators
+</details>
 
-* Tensorized optimizers (`NSGA2Tensor`, `MOEADTensor`, `RVEATensor`, `RVEACuda`) bind their default operators to the space's environment, so they work on both NumPy and CuPy spaces.
+The [guides](https://recogna-lab.github.io/opytimizer/docs) cover the other features, and the [`examples`](examples) folder has scripts for most of them.
 
+## Citation
 
-## Support
+If Opytimizer helps your research, please cite us:
 
-We know that we do our best, but it is inevitable to acknowledge that we make mistakes. If you ever need to report a bug, report a problem, talk to us, please do so! We will be available at our bests at this repository.
+```bibtex
+@misc{rosa2019opytimizer,
+    title={Opytimizer: A Nature-Inspired Python Optimizer},
+    author={Gustavo H. de Rosa and Douglas Rodrigues and João P. Papa},
+    year={2019},
+    eprint={1912.13002},
+    archivePrefix={arXiv},
+    primaryClass={cs.NE}
+}
+```
 
----
+## Contributing
+
+Found a bug, or an implementation that differs from its paper? [Open an issue](https://github.com/recogna-lab/opytimizer/issues). To work on the code, clone the repository and run:
+
+```bash
+pip install -e .
+pytest tests
+```
+
+Opytimizer is maintained by [Recogna](https://recogna.tech/) and released under the [Apache 2.0 license](LICENSE).

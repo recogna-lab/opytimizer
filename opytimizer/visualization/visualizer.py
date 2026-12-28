@@ -50,9 +50,14 @@ def plot_agents(
     title: str = "Agents",
     color: str = "#2ca02c",
     labels: List[str] | None = None,
+    normalize: bool = True,
     **kwargs
 ) -> PlotResult:
-    """Plots a 2D or 3D Agents from a list of agents.
+    """Plots the objective values of a list of agents.
+
+    Problems with 2 or 3 objectives are drawn as scatter plots, and those with more
+    than 3 objectives as parallel coordinates (one vertical axis per objective and
+    one line per solution).
 
     Args:
         result: List of agents.
@@ -60,10 +65,19 @@ def plot_agents(
         title: Plot title.
         color: Hex color string for the scatter points.
         labels: List of labels for the objective axes.
+        normalize: With more than 3 objectives, whether each axis has its own scale
+            (True) or all of them share the same one (False).
         **kwargs: Additional plotting parameters.
     """
     return _call_plot(
-        "agents", result, backend, title=title, color=color, labels=labels, **kwargs
+        "agents",
+        result,
+        backend,
+        title=title,
+        color=color,
+        labels=labels,
+        normalize=normalize,
+        **kwargs
     )
 
 
@@ -74,9 +88,14 @@ def plot_pareto_front_evolution(
     cmap: str = "viridis",
     labels: List[str] | None = None,
     iterations: List[int] | None = None,
+    normalize: bool = True,
     **kwargs
 ) -> PlotResult:
     """Plots the progression of the Pareto Front across iterations.
+
+    Problems with 2 or 3 objectives are drawn as scatter plots, and those with more
+    than 3 objectives as parallel coordinates (one vertical axis per objective and
+    one line per solution).
 
     Args:
         result: List of lists containing agents for each recorded iteration.
@@ -85,6 +104,8 @@ def plot_pareto_front_evolution(
         cmap: Matplotlib colormap name for temporal gradient.
         labels: List of labels for the objective axes.
         iterations: Specific iteration indices to be plotted.
+        normalize: With more than 3 objectives, whether each axis has its own scale
+            (True) or all of them share the same one (False).
         **kwargs: Additional plotting parameters.
     """
     return _call_plot(
@@ -95,6 +116,7 @@ def plot_pareto_front_evolution(
         cmap=cmap,
         labels=labels,
         iterations=iterations,
+        normalize=normalize,
         **kwargs
     )
 
@@ -105,9 +127,14 @@ def plot_pareto_front_comparison(
     title: str = "Pareto Front Comparison",
     labels: List[str] | None = None,
     obj_labels: List[str] | None = None,
+    normalize: bool = True,
     **kwargs
 ) -> PlotResult:
     """Compares final Pareto Fronts from multiple Multi-Objective optimizers.
+
+    Problems with 2 or 3 objectives are drawn as scatter plots, and those with more
+    than 3 objectives as parallel coordinates (one vertical axis per objective and
+    one line per solution).
 
     Args:
         *args: Multiple lists of agents (one list per algorithm).
@@ -115,6 +142,8 @@ def plot_pareto_front_comparison(
         title: Plot title.
         labels: Names of the algorithms for the legend.
         obj_labels: List of labels for the objective axes.
+        normalize: With more than 3 objectives, whether each axis has its own scale
+            (True) or all of them share the same one (False).
         **kwargs: Additional plotting parameters.
     """
     return _call_plot(
@@ -125,6 +154,7 @@ def plot_pareto_front_comparison(
         title=title,
         labels=labels,
         obj_labels=obj_labels,
+        normalize=normalize,
         **kwargs
     )
 

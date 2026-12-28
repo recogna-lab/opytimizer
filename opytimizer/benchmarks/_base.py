@@ -1,7 +1,7 @@
 """Base classes of the benchmark problems (not part of the public API)."""
 
 from abc import ABC, abstractmethod
-from typing import Any, List, Optional, Sequence, Union
+from typing import Any, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
@@ -211,6 +211,160 @@ class _SingleObjectiveBenchmark(_Benchmark):
     def _optimal_solution(self) -> Union[float, np.ndarray]:
         """Global minimizer on the host (a scalar is shared by every variable)."""
         return 0.0
+
+
+class _RealWorldBenchmark(_Benchmark):
+    """Base class of the single-objective real-world problems.
+
+    Their number of variables and search domain are part of the definition, so only
+    the environment can be chosen. The global optimum is generally unknown, so the
+    problems expose the best value reported for them (when there is one).
+
+    """
+
+    # Subclasses define the (lower, upper) bounds, one value per variable
+    _bounds = ()
+
+    # Best objective value known for the problem
+    _best_known_value: Optional[float] = None
+
+    def __init__(self, env: Optional[Environment] = None) -> None:
+        """Initialization method.
+
+        Args:
+            env: Environment that runs the problem. Defaults to numpy / float64.
+
+        """
+
+        lb, ub = self._bounds
+
+        super().__init__(len(lb), 1, lb, ub, env)
+
+    @property
+    def best_known_value(self) -> Optional[float]:
+        """Best objective value known for the problem (`None` when not available)."""
+        return self._best_known_value
+
+
+class _ConstrainedBenchmark(_RealWorldBenchmark):
+    """Base class of the constrained real-world problems.
+
+    Constraints follow the convention g(x) <= 0 and h(x) = 0. A call returns the
+    objective plus a static penalty, so any single-objective optimizer can be used:
+
+        f(x) + penalty * (sum_i max(g_i(x), 0) + sum_j max(|h_j(x)| - tolerance, 0))
+
+    With the default penalty, solutions are effectively compared by feasibility
+    first: feasible solutions by objective and infeasible ones by violation.
+
+    """
+
+    # Replaces constraint values that are undefined (e.g., division by zero)
+    _undefined = 1e6
+
+    def __init__(
+        self,
+        penalty: Union[float, int] = 1e10,
+        tolerance: Union[float, int] = 1e-4,
+        env: Optional[Environment] = None,
+    ) -> None:
+        """Initialization method.
+
+        Args:
+            penalty: Penalty coefficient of the constraint violation. Use 0 to ignore
+                the constraints.
+            tolerance: Tolerance of the equality constraints.
+            env: Environment that runs the problem. Defaults to numpy / float64.
+
+        """
+
+        for name, value in (("penalty", penalty), ("tolerance", tolerance)):
+            if not isinstance(value, (float, int)):
+                raise e.TypeError(f"`{name}` should be a float or integer")
+            if value < 0:
+                raise e.ValueError(f"`{name}` should be >= 0")
+
+        super().__init__(env)
+
+        self.penalty = penalty
+        self.tolerance = tolerance
+
+    def objective(self, x: Any) -> Any:
+        """Evaluates the objective without penalties (see `evaluate` for the shapes)."""
+        f, _, _, single = self._solve(x)
+
+        return f[0] if single else f
+
+    def constraints(self, x: Any) -> Tuple[Any, Any]:
+        """Evaluates the constraints.
+
+        Args:
+            x: One or several solutions (see `evaluate` for the shapes).
+
+        Returns:
+            (Tuple[Any, Any]): Inequality constraints g(x) <= 0 and equality
+                constraints h(x) = 0, with one column per constraint.
+
+        """
+
+        _, g, h, single = self._solve(x)
+
+        return (g[0], h[0]) if single else (g, h)
+
+    def violation(self, x: Any) -> Any:
+        """Evaluates the mean constraint violation, which is zero if `x` is feasible."""
+        _, g, h, single = self._solve(x)
+        v = self._total_violation(g, h) / max(1, g.shape[1] + h.shape[1])
+
+        return v[0] if single else v
+
+    def _total_violation(self, g: Any, h: Any) -> Any:
+        """Sum of the violations of every constraint, with shape (N,)."""
+        xp = self.xp
+
+        return xp.sum(xp.maximum(g, 0.0), axis=1) + xp.sum(
+            xp.maximum(xp.abs(h) - self.tolerance, 0.0), axis=1
+        )
+
+    def _solve(self, x: Any) -> Tuple[Any, Any, Any, bool]:
+        """Objective (N,), constraints (N, p) and (N, q), and if `x` was single."""
+        X, single = self._as_batch(self._to_backend(x))
+
+        return (*self._evaluate_all(X), single)
+
+    def _evaluate_all(self, X: Any) -> Tuple[Any, Any, Any]:
+        """Evaluates a batch, replacing the undefined constraint values."""
+        xp = self.xp
+
+        # Divisions by zero and roots of negative numbers are handled below
+        with np.errstate(all="ignore"):
+            f, g, h = self._problem(X, xp)
+
+        columns = []
+        for c in (g, h):
+            c = xp.stack(c, axis=1) if isinstance(c, (list, tuple)) and c else c
+            if c is None or len(c) == 0:
+                c = xp.zeros((X.shape[0], 0), dtype=X.dtype)
+            c = xp.nan_to_num(c, nan=self._undefined, posinf=self._undefined)
+            columns.append(c)
+
+        return (f, *columns)
+
+    def _evaluate(self, X, xp):
+        f, g, h = self._evaluate_all(X)
+
+        return f + self.penalty * self._total_violation(g, h) if self.penalty else f
+
+    @abstractmethod
+    def _problem(self, X: Any, xp: Any) -> Tuple[Any, Any, Any]:
+        """Evaluates the objective and the constraints of a batch (N, n_variables).
+
+        Returns:
+            (Tuple[Any, Any, Any]): Objective of shape (N,), inequality constraints and
+                equality constraints. Constraints are lists of columns of shape (N,),
+                arrays of shape (N, p) or None.
+
+        """
 
 
 class _MultiObjectiveBenchmark(_Benchmark):

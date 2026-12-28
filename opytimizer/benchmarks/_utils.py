@@ -18,6 +18,11 @@ _SAMPLING_SEED = 0
 _OVERSAMPLING = 10
 
 
+def _round(x: Any, xp: Any) -> Any:
+    """Rounds half away from zero, as MATLAB and C do (NumPy rounds half to even)."""
+    return xp.sign(x) * xp.floor(xp.abs(x) + 0.5)
+
+
 def _product_shape(p: Any, q: Any, xp: Any) -> Any:
     """Product-based shape shared by DTLZ, WFG and ZCAT.
 

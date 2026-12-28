@@ -5,7 +5,7 @@ title: Benchmark Problems
 
 # Benchmark Problems
 
-Learn how to evaluate optimizers on the built-in benchmark problems of `opytimizer.benchmarks`: classic single-objective functions, the CEC 2022 suite and the ZDT, DTLZ, WFG and ZCAT multi- and many-objective families. See [Benchmark Problems](../concepts/benchmarks.md) for the full list of problems and their properties.
+Learn how to evaluate optimizers on the built-in benchmark problems of `opytimizer.benchmarks`: classic single-objective functions, the CEC 2017 and CEC 2022 suites and the ZDT, DTLZ, WFG and ZCAT multi- and many-objective families. See [Benchmark Problems](../concepts/benchmarks.md) for the full list of problems and their properties, and [Benchmark Definitions](../benchmarks/index.md) for the mathematical definition of each problem, including the real-world suites.
 
 ## Single-Objective Functions
 
@@ -86,6 +86,42 @@ for problem_class in (CEC2022F1, CEC2022F4, CEC2022F12):
 
     error = float(opt.space.best_agent.fit) - problem.optimal_value
     print(f"{problem.name}: error = {error:.4e}")
+```
+
+## Real-World Problems
+
+The real-world suites have a fixed number of variables, so only the environment is chosen. The constrained problems of the CEC 2020 suite return a penalized objective, and their parts are available separately:
+
+```python
+import numpy as np
+
+from opytimizer import Opytimizer
+from opytimizer.benchmarks import CEC2020RC17
+from opytimizer.core import Function
+from opytimizer.core.stopping import MaxIterations
+from opytimizer.optimizers.single_objective.evolutionary import DE
+from opytimizer.spaces import SearchSpace
+
+np.random.seed(0)
+
+# Tension/compression spring design
+problem = CEC2020RC17()
+
+space = SearchSpace(
+    n_agents=30,
+    n_variables=problem.n_variables,
+    n_objectives=1,
+    lower_bound=problem.lower_bound,
+    upper_bound=problem.upper_bound,
+)
+
+opt = Opytimizer(space, DE(), Function(problem))
+opt.start(MaxIterations(1000))
+
+best = opt.space.best_agent.position
+print(f"Objective: {float(problem.objective(best)):.6f}")
+print(f"Violation: {float(problem.violation(best)):.2e}")
+print(f"Best known value: {problem.best_known_value}")
 ```
 
 ## Multi-Objective Problems and Their Pareto Fronts

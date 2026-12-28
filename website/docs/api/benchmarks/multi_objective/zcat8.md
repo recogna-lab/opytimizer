@@ -7,7 +7,7 @@ description: API reference for ZCAT8.
 
 **Module:** `opytimizer.benchmarks.multi_objective.zcat`
 
-ZCAT8: convex front (inverted concave shape).
+ZCAT8: concave front (inverted shape).
 
 ## Constructor
 

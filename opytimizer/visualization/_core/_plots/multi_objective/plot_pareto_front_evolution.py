@@ -7,6 +7,7 @@ import numpy as np
 import opytimizer.utils.exception as e
 from opytimizer.core import Agent
 from opytimizer.visualization._core import fields as F
+from opytimizer.visualization._core._plots.multi_objective import _parallel
 from opytimizer.visualization._core.transfer import batch_agents_to_matrices, to_numpy
 
 
@@ -61,7 +62,7 @@ def extract_data(
         if not matrices or matrices[0].size == 0:
             raise e.ValueError("Could not extract fitness data.")
 
-        n_obj = matrices[0].shape[1]
+        n_obj = _parallel.validate_objectives(matrices)
 
         if F.wants(fmap, "evolution"):
             result["evolution"] = matrices
@@ -72,6 +73,11 @@ def extract_data(
                 f"Obj {i+1}" for i in range(n_obj)
             ]
 
+        if n_obj > _parallel.MAX_SCATTER_OBJECTIVES:
+            result["figsize"] = _parallel.figure_size(n_obj)
+
+    if F.wants(fmap, "normalize"):
+        result["normalize"] = kwargs.get("normalize", True)
     if F.wants(fmap, "iterations"):
         result["iterations"] = iter_labels
     if F.wants(fmap, "title"):
@@ -90,6 +96,17 @@ def draw_mpl(ax, data: Dict) -> None:
     it_numbers: List[int] = data["iterations"]
 
     colors = plt.colormaps.get_cmap(data["cmap"])(np.linspace(0, 1, len(iters_data)))
+
+    if n_obj > _parallel.MAX_SCATTER_OBJECTIVES:
+        _parallel.draw_mpl(
+            ax,
+            iters_data,
+            colors,
+            data,
+            data["labels"],
+            names=[f"Iter {it_num}" for it_num in it_numbers],
+        )
+        return
 
     if n_obj == 3 and ax.name != "3d":
         fig = ax.get_figure()
@@ -141,6 +158,18 @@ def draw_ply(fig, data: Dict) -> None:
 
     cmap = plt.colormaps.get_cmap(data["cmap"])
     hex_colors = [mcolors.to_hex(cmap(t)) for t in np.linspace(0, 1, len(iters_data))]
+
+    if n_obj > _parallel.MAX_SCATTER_OBJECTIVES:
+        _parallel.draw_groups_ply(
+            fig,
+            iters_data,
+            hex_colors,
+            data,
+            data["labels"],
+            [f"Iter {it_num}" for it_num in it_numbers],
+            legend_title="Selected Iterations",
+        )
+        return
 
     for color, fit, it_num in zip(hex_colors, iters_data, it_numbers):
         name = f"Iter {it_num}"

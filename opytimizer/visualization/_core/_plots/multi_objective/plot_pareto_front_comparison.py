@@ -8,6 +8,7 @@ import numpy as np
 import opytimizer.utils.exception as e
 from opytimizer.core import Agent
 from opytimizer.visualization._core import fields as F
+from opytimizer.visualization._core._plots.multi_objective import _parallel
 from opytimizer.visualization._core.transfer import batch_agents_to_matrices, to_numpy
 
 
@@ -22,6 +23,7 @@ def extract_data(
 
     fmap = F.resolve(fields)
     out: Dict = {}
+    colors = plt.colormaps.get_cmap("tab10")(np.linspace(0, 1, len(args)))
 
     need_matrix = F.wants_any(fmap, "fronts", "n_obj", "obj_labels")
     if need_matrix:
@@ -46,10 +48,7 @@ def extract_data(
                     f"Front at index {idx} must be 2D with shape (N, M), got shape {matrix.shape}."
                 )
 
-        n_obj = matrices[0].shape[1]
-
-        if n_obj not in (2, 3):
-            raise e.ValueError(f"Comparison supports 2D or 3D, got {n_obj}D.")
+        n_obj = _parallel.validate_objectives(matrices)
 
         if F.wants(fmap, "fronts"):
             out["fronts"] = matrices
@@ -60,6 +59,13 @@ def extract_data(
                 f"Obj {i+1}" for i in range(n_obj)
             ]
 
+        if n_obj > _parallel.MAX_SCATTER_OBJECTIVES:
+            out["figsize"] = _parallel.figure_size(n_obj)
+            # Crossing lines require neighboring colors with a high contrast
+            colors = plt.colormaps.get_cmap("tab10")(np.arange(len(args)) % 10)
+
+    if F.wants(fmap, "normalize"):
+        out["normalize"] = kwargs.get("normalize", True)
     if F.wants(fmap, "title"):
         out["title"] = kwargs.get("title") or "Pareto Front Comparison"
     if F.wants(fmap, "alg_labels"):
@@ -67,7 +73,7 @@ def extract_data(
             f"Algorithm {i+1}" for i in range(len(args))
         ]
     if F.wants(fmap, "colors"):
-        out["colors"] = plt.colormaps.get_cmap("tab10")(np.linspace(0, 1, len(args)))
+        out["colors"] = colors
 
     return out
 
@@ -75,8 +81,21 @@ def extract_data(
 def draw_mpl(ax, data: Dict) -> None:
     n_obj = data["n_obj"]
 
+    if n_obj > _parallel.MAX_SCATTER_OBJECTIVES:
+        _parallel.draw_mpl(
+            ax,
+            data["fronts"],
+            data["colors"],
+            data,
+            data["obj_labels"],
+            names=data["alg_labels"],
+        )
+        return
+
     if n_obj == 3 and ax.name != "3d":
-        ax = ax.get_figure().add_subplot(111, projection="3d")
+        fig = ax.get_figure()
+        ax.remove()
+        ax = fig.add_subplot(111, projection="3d")
 
     for fit, name, color in zip(data["fronts"], data["alg_labels"], data["colors"]):
         if n_obj == 2:
@@ -111,6 +130,17 @@ def draw_ply(fig, data: Dict) -> None:
     import matplotlib.colors as mcolors
     import plotly.graph_objects as go
 
+    if data["n_obj"] > _parallel.MAX_SCATTER_OBJECTIVES:
+        _parallel.draw_groups_ply(
+            fig,
+            data["fronts"],
+            [mcolors.to_hex(color) for color in data["colors"]],
+            data,
+            data["obj_labels"],
+            data["alg_labels"],
+        )
+        return
+
     for fit, name, color in zip(data["fronts"], data["alg_labels"], data["colors"]):
         color_hex = mcolors.to_hex(color)
         if data["n_obj"] == 2:
@@ -136,4 +166,10 @@ def draw_ply(fig, data: Dict) -> None:
                 )
             )
 
-    fig.update_layout(title=data["title"])
+    axes = dict(
+        xaxis_title=data["obj_labels"][0],
+        yaxis_title=data["obj_labels"][1],
+    )
+    if data["n_obj"] == 3:
+        axes = dict(scene=dict(axes, zaxis_title=data["obj_labels"][2]))
+    fig.update_layout(title=data["title"], **axes)

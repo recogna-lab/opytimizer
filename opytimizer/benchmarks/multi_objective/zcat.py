@@ -421,7 +421,7 @@ class ZCAT7(_ZCAT):
 
 
 class ZCAT8(_ZCAT):
-    """ZCAT8: convex front (inverted concave shape)."""
+    """ZCAT8: concave front (inverted shape)."""
 
     _problem_id = 8
 
