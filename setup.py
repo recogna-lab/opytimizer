@@ -17,7 +17,7 @@ long_description = re.sub(
 
 setup(
     name="opytimizer",
-    version="5.1.0",
+    version="6.0.0",
     description="Nature-Inspired Python Optimizer",
     long_description=long_description,
     long_description_content_type="text/markdown",
