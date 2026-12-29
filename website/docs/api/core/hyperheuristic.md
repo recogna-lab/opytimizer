@@ -11,7 +11,7 @@ A HyperHeuristic class that manages multiple low-level optimizers
 and provides high-level strategies for algorithm selection and adaptation.
 
 It supports both single-objective and multi-objective optimization by allowing
-a custom performance_metric function to be passed (e.g., min_fitness, hypervolume, etc).
+a custom performance_metric function to be passed (e.g., best fitness, negated hypervolume, etc).
 
 It also supports parameter adaptation and strategy adaptation mechanisms.
 
@@ -26,7 +26,7 @@ HyperHeuristic(optimizers: Optional[List[opytimizer.core.optimizer.Optimizer]] =
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
 | `optimizers` | `Optional[List[opytimizer.core.optimizer.Optimizer]]` | `None` | List of low-level optimizers to be managed. |
-| `performance_metric` | `Optional[Callable[[Any], float]]` | `None` | Function to evaluate optimizer performance. |
+| `performance_metric` | `Optional[Callable[[Any], float]]` | `None` | Function to evaluate optimizer performance (lower is better). |
 
 ## Methods
 
@@ -65,13 +65,12 @@ that the additional variable is available as a property.
 evaluate(self, space: Union[opytimizer.core.space._SingleObjectiveSpace, opytimizer.core.space._MultiObjectiveSpace], function: opytimizer.core.function.Function) -> None
 ```
 
-Evaluates the search space according to the objective function.
+Evaluates the population and credits the optimizer that generated it.
 
-If you need a specific evaluate method, please re-implement
-it on child's class.
-
-Also, note that function only accept arguments that are
-found on Opytimizer class.
+The current optimizer performs the evaluation, as it needs an evaluated
+population for its next `update`. The performance, however, belongs to the
+optimizer of the last `update`, which may be another one. The initial
+population is not credited to any optimizer.
 
 ### Parameters
 

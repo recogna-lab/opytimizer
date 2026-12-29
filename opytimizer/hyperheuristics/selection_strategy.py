@@ -3,7 +3,7 @@
 
 import random
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 
@@ -14,7 +14,10 @@ logger = logging.get_logger(__name__)
 
 
 class SelectionStrategy(ABC):
-    """Abstract base class for selection strategies."""
+    """Abstract base class for selection strategies.
+
+    The performance values are minimized, i.e., lower is better.
+    """
 
     def __init__(self) -> None:
         """Initialization method."""
@@ -76,16 +79,20 @@ class ChoiceFunction(SelectionStrategy):
                 historical_perf = np.mean(performance_history[optimizer_name])
                 choice_value = self.alpha * recent_perf + self.beta * historical_perf
             else:
-                choice_value = 0.0  # Default for new optimizers
+                choice_value = float("-inf")  # Tries new optimizers first
             choice_values.append(choice_value)
 
-        # Select optimizer with highest choice value
-        selected_index = np.argmax(choice_values)
+        # Select optimizer with lowest choice value
+        selected_index = np.argmin(choice_values)
         return optimizers[selected_index]
 
 
 class MultiArmedBandit(SelectionStrategy):
-    """Multi-Armed Bandit selection strategy using Upper Confidence Bound (UCB)."""
+    """Multi-Armed Bandit selection strategy using Upper Confidence Bound (UCB).
+
+    As the performance is minimized, the exploration term is subtracted from its
+    average, which is equivalent to applying UCB to the negated performance.
+    """
 
     def __init__(self, exploration_constant: float = 2.0) -> None:
         """Initialization method.
@@ -128,7 +135,7 @@ class MultiArmedBandit(SelectionStrategy):
 
             if selection_count == 0:
                 # If never selected, give it high priority
-                ucb_value = float("inf")
+                ucb_value = float("-inf")
             else:
                 # Calculate average performance
                 if (
@@ -139,16 +146,16 @@ class MultiArmedBandit(SelectionStrategy):
                 else:
                     avg_performance = 0.0
 
-                # UCB formula: avg_reward + sqrt(ln(t) / n_i)
+                # UCB formula for minimization: avg_performance - c * sqrt(ln(t) / n_i)
                 exploration_term = self.exploration_constant * np.sqrt(
                     np.log(total_selections) / selection_count
                 )
-                ucb_value = avg_performance + exploration_term
+                ucb_value = avg_performance - exploration_term
 
             ucb_values.append(ucb_value)
 
-        # Select optimizer with highest UCB value
-        selected_index = np.argmax(ucb_values)
+        # Select optimizer with lowest UCB value
+        selected_index = np.argmin(ucb_values)
         selected_optimizer = optimizers[selected_index]
 
         # Update selection count
@@ -189,28 +196,29 @@ class RandomDescent(SelectionStrategy):
         # Always select random optimizer
         selected_optimizer = random.choice(optimizers)
 
+        current_performance = self._get_current_performance(performance_history)
+        if current_performance is None:
+            return selected_optimizer
+
         # Check if we should accept worse performance
         if self.last_performance is not None:
-            current_performance = self._get_current_performance(performance_history)
             if current_performance > self.last_performance:
                 if random.random() > self.acceptance_threshold:
                     # Reject and keep previous optimizer
                     return self._get_previous_optimizer(optimizers, performance_history)
 
-        self.last_performance = self._get_current_performance(performance_history)
+        self.last_performance = current_performance
         return selected_optimizer
 
     def _get_current_performance(
         self, performance_history: Dict[str, List[float]]
-    ) -> float:
-        """Get current overall performance."""
-        if not performance_history:
-            return 0.0
+    ) -> Optional[float]:
+        """Get current overall performance, or `None` if there is no history yet."""
         all_performances = []
         for performances in performance_history.values():
             if performances:
                 all_performances.extend(performances)
-        return np.mean(all_performances) if all_performances else 0.0
+        return np.mean(all_performances) if all_performances else None
 
     def _get_previous_optimizer(
         self, optimizers: List[Any], performance_history: Dict[str, List[float]]
@@ -243,7 +251,7 @@ class GreedySelection(SelectionStrategy):
         if not optimizers:
             raise e.ValueError("No optimizers available for selection")
 
-        best_performance = float("-inf")
+        best_performance = float("inf")
         best_optimizer = optimizers[0]
 
         for optimizer in optimizers:
@@ -254,7 +262,7 @@ class GreedySelection(SelectionStrategy):
             ):
                 # Use the best performance achieved by this optimizer
                 best_opt_performance = min(performance_history[optimizer_name])
-                if best_opt_performance > best_performance:
+                if best_opt_performance < best_performance:
                     best_performance = best_opt_performance
                     best_optimizer = optimizer
 
@@ -306,7 +314,7 @@ class SimulatedAnnealingSelection(SelectionStrategy):
             return random.choice(optimizers)
 
         # Otherwise, select best optimizer (exploitation)
-        best_performance = float("-inf")
+        best_performance = float("inf")
         best_optimizer = optimizers[0]
 
         for optimizer in optimizers:
@@ -316,7 +324,7 @@ class SimulatedAnnealingSelection(SelectionStrategy):
                 and performance_history[optimizer_name]
             ):
                 avg_performance = np.mean(performance_history[optimizer_name])
-                if avg_performance > best_performance:
+                if avg_performance < best_performance:
                     best_performance = avg_performance
                     best_optimizer = optimizer
 

@@ -35,6 +35,12 @@ REFERENCE_POINT = np.array(
 hv = HV(REFERENCE_POINT)
 
 
+# Note that it receives the list of agents and returns a value to be minimized
+def performance_metric(agents):
+    """Calculate performance based on the hypervolume, negated as higher is better."""
+    return -hv(agents)
+
+
 # Generate weight vectors for MOEAD
 weights, n_subproblems = das_dennis(n_objectives=2, n_partitions=12)
 
@@ -79,7 +85,7 @@ for strategy_name, strategy in selection_strategies.items():
     h = SelectionHyperHeuristic(
         optimizers=optimizers,
         selection_strategy=strategy,
-        performance_metric=hv,
+        performance_metric=performance_metric,
         selection_interval=15,
     )
 

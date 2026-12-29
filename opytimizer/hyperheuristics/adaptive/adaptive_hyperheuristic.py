@@ -37,7 +37,7 @@ class AdaptiveHyperHeuristic(HyperHeuristic):
         Args:
             optimizers: List of low-level optimizers to be managed.
             adaptation_mechanism: Mechanism for adapting optimizer parameters.
-            performance_metric: Function to evaluate optimizer performance.
+            performance_metric: Function to evaluate optimizer performance (lower is better).
             adaptation_interval: Interval between parameter adaptations.
         """
         super().__init__(optimizers, performance_metric)
@@ -116,17 +116,7 @@ class AdaptiveHyperHeuristic(HyperHeuristic):
             space: A Space object containing agents and update-related information.
             function: Objective function (optional, for optimizers that need it).
         """
-        if not self.current_optimizer:
-            raise e.ValueError("No optimizer selected for update")
-
-        # Check if the optimizer needs function as an argument
-        import inspect
-
-        sig = inspect.signature(self.current_optimizer.update)
-        if "function" in sig.parameters:
-            self.current_optimizer.update(space, function)
-        else:
-            self.current_optimizer.update(space)
+        self._update_current_optimizer(space, function)
 
         # Increment iteration
         self.iteration += 1

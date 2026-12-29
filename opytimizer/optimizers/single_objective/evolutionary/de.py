@@ -97,12 +97,13 @@ class DE(Optimizer):
 
         R = r.generate_integer_random_number(0, agent.n_variables)
 
-        for j in range(a.n_variables):
-            r1 = r.generate_uniform_random_number()
-            if r1 < self.CR or j == R:
-                a.position[j] = alpha.position[j] + self.F * (
-                    beta.position[j] - gamma.position[j]
-                )
+        r1 = r.generate_uniform_random_number(size=a.n_variables)
+
+        mask = r1 < self.CR
+        mask[R] = True
+        a.position[mask] = alpha.position[mask] + self.F * (
+            beta.position[mask] - gamma.position[mask]
+        )
 
         return a
 

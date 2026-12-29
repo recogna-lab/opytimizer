@@ -1,16 +1,7 @@
 import numpy as np
 
 from opytimizer.hyperheuristics.generation import ComponentBasedHyperHeuristic
-from opytimizer.optimizers.single_objective.swarm import ABC, PSO
 
-# One should declare a list of optimizers to be used by the hyperheuristic
-optimizers = [PSO, ABC]
-
-# One should declare hyperparameters for each optimizer
-optimizer_params = [
-    {"w": 0.7, "c1": 1.7, "c2": 1.7},  # PSO
-    {"n_trials": 10},  # ABC
-]
 
 # One should declare available components
 def custom_selection(agents):
@@ -36,16 +27,6 @@ components = {
     "selection": [custom_selection],
     "crossover": [custom_crossover],
     "mutation": [custom_mutation],
-}
-
-# One should declare hyperheuristic parameters
-params = {
-    "components": components,
-    "population_size": 40,
-    "max_components": 4,
-    "mutation_rate": 0.15,
-    "crossover_rate": 0.7,
-    "max_generations": 80,
 }
 
 # Creates a ComponentBasedHyperHeuristic
