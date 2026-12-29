@@ -14,6 +14,22 @@ This hyperheuristic generates new algorithms by selecting and
 combining different components (initialization, selection,
 variation, etc.) from existing algorithms.
 
+At every iteration, each generated algorithm runs for a few generations from the
+current agents, and the agents of the best algorithm are kept. Hence, an iteration
+uses `population_size * N_GENERATIONS * n_agents` evaluations of the function. The
+first one also evaluates the agents created by the initialization components.
+
+The components have the following signatures, and any of them can be omitted:
+
+- `initialization(space)`: changes the positions of `space.agents` (it is only used
+  in the first iteration, as the next ones continue from the current agents);
+- `selection(agents)`: returns a list of agents to be used as parents;
+- `crossover(parent1, parent2)`: returns the positions of two offspring;
+- `mutation(agent)`: changes the position of an offspring;
+- `replacement(parents, offspring)`: returns the agents of the next generation.
+
+It only supports single-objective problems.
+
 ## Constructor
 
 ```python
@@ -28,7 +44,7 @@ ComponentBasedHyperHeuristic(components: Optional[Dict[str, List[Callable]]] = N
 | `population_size` | `int` | `30` | Size of the population. |
 | `crossover_rate` | `float` | `0.8` | Probability of crossover. |
 | `mutation_rate` | `float` | `0.2` | Probability of mutation. |
-| `performance_metric` |  | `None` | Function to evaluate performance. |
+| `performance_metric` |  | `None` | Function to evaluate the agents produced by an algorithm (lower is better). Defaults to their best fitness. |
 
 ## Methods
 
@@ -52,7 +68,7 @@ Compile the component-based hyperheuristic.
 evaluate(self, space: opytimizer.core.space._Space, function: opytimizer.core.function.Function) -> None
 ```
 
-Evaluate the population of generated algorithms.
+Evaluate the agents that were not evaluated by `update`.
 
 ### Parameters
 
@@ -75,13 +91,14 @@ Returns:
 ### `update`
 
 ```python
-update(self, space: opytimizer.core.space._Space) -> None
+update(self, space: opytimizer.core.space._Space, function: opytimizer.core.function.Function) -> None
 ```
 
-Update the population through evolution.
+Evolve the algorithms, run them, and keep the agents of the best one.
 
 ### Parameters
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
 | `space` | `opytimizer.core.space._Space` |  | A Space object containing agents and update-related information. |
+| `function` | `opytimizer.core.function.Function` |  | A Function object serving as an objective function. |

@@ -21,7 +21,7 @@ class HyperHeuristic(Optimizer):
     and provides high-level strategies for algorithm selection and adaptation.
 
     It supports both single-objective and multi-objective optimization by allowing
-    a custom performance_metric function to be passed (e.g., min_fitness, hypervolume, etc).
+    a custom performance_metric function to be passed (e.g., best fitness, negated hypervolume, etc).
 
     It also supports parameter adaptation and strategy adaptation mechanisms.
     """
@@ -35,12 +35,13 @@ class HyperHeuristic(Optimizer):
 
         Args:
             optimizers: List of low-level optimizers to be managed.
-            performance_metric: Function to evaluate optimizer performance.
+            performance_metric: Function to evaluate optimizer performance (lower is better).
         """
         logger.info("Overriding class: Optimizer -> HyperHeuristic.")
         super().__init__()
         self.optimizers = optimizers or []
         self.current_optimizer = None
+        self._updated_optimizer = None
         self.optimizer_history = []
         self.performance_history = {}
         self.selection_count = {}
@@ -189,7 +190,7 @@ class HyperHeuristic(Optimizer):
         performances = self.performance_history[optimizer_name]
         if not performances:
             return None
-        return min(performances)  # Assuming minimization problem
+        return min(performances)
 
     def get_average_performance(self, optimizer_name: str) -> Optional[float]:
         if optimizer_name not in self.performance_history:
@@ -202,6 +203,7 @@ class HyperHeuristic(Optimizer):
     def compile(
         self, space: Union[_SingleObjectiveSpace, _MultiObjectiveSpace]
     ) -> None:
+        self._updated_optimizer = None
         for optimizer in self.optimizers:
             optimizer.compile(space)
         if self.optimizers:
@@ -215,7 +217,7 @@ class HyperHeuristic(Optimizer):
         args = []
 
         for p in params.values():
-            #
+
             if p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD):
                 continue
 
@@ -235,6 +237,18 @@ class HyperHeuristic(Optimizer):
         space: Union[_SingleObjectiveSpace, _MultiObjectiveSpace],
         function: Function,
     ) -> None:
+        """Evaluates the population and credits the optimizer that generated it.
+
+        The current optimizer performs the evaluation, as it needs an evaluated
+        population for its next `update`. The performance, however, belongs to the
+        optimizer of the last `update`, which may be another one.
+
+        Args:
+            space: A Space object that will be evaluated.
+            function: A Function object serving as an objective function.
+
+        """
+
         if not self.current_optimizer:
             raise e.ValueError("No optimizer selected for evaluation")
 
@@ -246,24 +260,38 @@ class HyperHeuristic(Optimizer):
 
             space.update_pareto_front()
 
-        self.update_performance(self.current_optimizer, space)
+        if self._updated_optimizer is not None:
+            self.update_performance(self._updated_optimizer, space)
+
+    def _update_current_optimizer(
+        self,
+        space: Union[_SingleObjectiveSpace, _MultiObjectiveSpace],
+        function: Function = None,
+    ) -> None:
+        """Runs the `update` of the current optimizer.
+
+        Args:
+            space: Space containing agents and update-related information.
+            function: Objective function, passed only to the optimizers that need it.
+
+        """
+
+        if not self.current_optimizer:
+            raise e.ValueError("No optimizer selected for update")
+
+        if "function" in signature(self.current_optimizer.update).parameters:
+            self.current_optimizer.update(space, function)
+        else:
+            self.current_optimizer.update(space)
+
+        self._updated_optimizer = self.current_optimizer
 
     def update(
         self,
         space: Union[_SingleObjectiveSpace, _MultiObjectiveSpace],
         function: Function = None,
     ) -> None:
-        if not self.current_optimizer:
-            raise e.ValueError("No optimizer selected for update")
-
-        # Check if the optimizer needs function as an argument
-        import inspect
-
-        sig = inspect.signature(self.current_optimizer.update)
-        if "function" in sig.parameters:
-            self.current_optimizer.update(space, function)
-        else:
-            self.current_optimizer.update(space)
+        self._update_current_optimizer(space, function)
 
         self.iteration += 1
         new_optimizer = self.select_optimizer(space, function)

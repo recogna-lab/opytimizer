@@ -26,7 +26,7 @@ AdaptiveHyperHeuristic(optimizers: Optional[List[Any]] = None, adaptation_mechan
 | --- | --- | --- | --- |
 | `optimizers` | `Optional[List[Any]]` | `None` | List of low-level optimizers to be managed. |
 | `adaptation_mechanism` | `Optional[opytimizer.hyperheuristics.adaptation_mechanism.AdaptationMechanism]` | `None` | Mechanism for adapting optimizer parameters. |
-| `performance_metric` |  | `None` | Function to evaluate optimizer performance. |
+| `performance_metric` |  | `None` | Function to evaluate optimizer performance (lower is better). |
 | `adaptation_interval` | `int` | `5` | Interval between parameter adaptations. |
 
 ## Methods

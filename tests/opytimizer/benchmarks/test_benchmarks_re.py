@@ -6,8 +6,6 @@ from opytimizer.core import Environment
 
 INDICES = [21, 22, 23, 24, 25, 31, 32, 33, 34, 35, 36, 37, 41, 42, 61, 91]
 CLASSES = {i: getattr(benchmarks, f"RE{i}") for i in INDICES}
-
-# Values at `_point`, computed by the authors' code (RE91 without noise)
 REFERENCE = {
     21: [2044.25433486, 0.021382300594], 22: [314.76, 62.15526],
     23: [106652.151544, 0.0], 24: [3922.725, 0.0], 25: [15.7142321355, 5.05340736628],

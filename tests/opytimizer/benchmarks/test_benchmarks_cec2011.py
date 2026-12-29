@@ -8,8 +8,6 @@ from opytimizer.spaces import SearchSpace
 
 CEC2011 = [getattr(benchmarks, f"CEC2011F{i}") for i in range(1, 21)]
 SIZES = [6, 30, 1, 1, 30, 30, 20, 7, 126, 12, 120, 216, 6, 13, 15, 40, 140, 96, 96, 96]
-
-# Values at `_point`, computed by a loop translation of the reference MATLAB code
 REFERENCE = {
     1: 242.303534715, 2: 321640.216755, 3: 4.8752189189e-05, 4: 27.3945819844,
     5: 6719.32371654, 6: 4670.46760789, 7: 10.5, 8: 18670.6742482, 9: 4039258.86248,

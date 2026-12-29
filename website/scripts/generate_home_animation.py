@@ -124,9 +124,7 @@ def formula(n_iterations: int = 120) -> dict:
             return np.mean(np.abs(tree.evaluate() - target)) + 0.02 * len(tree.nodes)
 
         space = TreeSpace(60, 1, pset, min_depth=1, max_depth=4)
-        opt, _ = run(
-            space, GP(), error, n_iterations, record=False, save_history=True
-        )
+        opt, _ = run(space, GP(), error, n_iterations, record=False, save_history=True)
 
         steps = []
         for iteration, (tree, _) in enumerate(opt.history.best_agent):

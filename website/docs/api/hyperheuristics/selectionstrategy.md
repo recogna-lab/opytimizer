@@ -9,6 +9,8 @@ description: API reference for SelectionStrategy.
 
 Abstract base class for selection strategies.
 
+The performance values are minimized, i.e., lower is better.
+
 ## Constructor
 
 ```python

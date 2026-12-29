@@ -8,16 +8,12 @@ from opytimizer.utils import exception as e
 
 INDICES = list(range(15, 34))
 CLASSES = {i: getattr(benchmarks, f"CEC2020RC{i}") for i in INDICES}
-
-# Number of variables, inequality and equality constraints
 SIZES = {
     15: (7, 11, 0), 16: (14, 15, 0), 17: (3, 4, 0), 18: (4, 4, 0), 19: (4, 5, 0),
     20: (2, 3, 0), 21: (5, 8, 0), 22: (9, 10, 1), 23: (5, 8, 3), 24: (7, 7, 0),
     25: (4, 7, 0), 26: (22, 86, 0), 27: (10, 3, 0), 28: (10, 9, 0), 29: (4, 1, 0),
     30: (3, 8, 0), 31: (4, 0, 0), 32: (5, 6, 0), 33: (30, 30, 0),
 }  # fmt: skip
-
-# Objective and violation at `_point`, computed by a translation of the MATLAB code
 REFERENCE = {
     15: (3917.5973432, 0.0921375921376), 16: (4446218.01945, 8.28289124342),
     17: (5.17709711719, 0.251191156678), 18: (99267.5863467, 0.0055875),

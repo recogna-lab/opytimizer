@@ -12,12 +12,12 @@ A hyper-heuristic is a high-level method that searches the space of heuristics i
 * **`SelectionHyperHeuristic`**: Periodically selects which low-level optimizer updates the population, according to a selection strategy.
 * **`AdaptiveHyperHeuristic`**: Periodically adapts the parameters of the low-level optimizers, according to an adaptation mechanism.
 * **`HybridHyperHeuristic`**: Combines both selection and adaptation.
-* **`ComponentBasedHyperHeuristic`**: Generates new algorithms by evolving combinations of components (selection, crossover, and mutation functions).
+* **`ComponentBasedHyperHeuristic`**: Generates new algorithms by evolving combinations of components (initialization, selection, crossover, mutation, and replacement functions). Only for single-objective problems.
 
 ## Selection Strategies
 
 * **`ChoiceFunction`**: Balances recent (`alpha`) and historical (`beta`) performance.
-* **`MultiArmedBandit`**: Upper Confidence Bound (UCB) selection, controlled by an `exploration_constant`.
+* **`MultiArmedBandit`**: Upper Confidence Bound (UCB) selection, applied to a minimized metric and controlled by an `exploration_constant`.
 * **`GreedySelection`**: Always selects the best-performing optimizer.
 * **`RandomDescent`**: Keeps the current optimizer while it improves, accepting worse performance up to an `acceptance_threshold`.
 * **`SimulatedAnnealingSelection`**: Accepts worse optimizers with a probability that decreases over time.
@@ -32,7 +32,7 @@ A hyper-heuristic is a high-level method that searches the space of heuristics i
 
 ## Performance Metric
 
-Every hyper-heuristic accepts a `performance_metric` callable, which receives the list of agents and returns a value used to rank the low-level optimizers (e.g., `min(agent.fit for agent in agents)`). If no metric is provided, the performance history is not updated.
+Every hyper-heuristic accepts a `performance_metric` callable, which receives the list of agents and returns a value used to rank the low-level optimizers. As in the objective functions, lower values are better: the best fitness can be used directly (e.g., `min(agent.fit for agent in agents)`), while a metric to be maximized, such as the hypervolume, should be negated. If no metric is provided, the performance history is not updated.
 
 ## Intervals
 
