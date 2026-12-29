@@ -22,7 +22,7 @@ def test_logging_get_timed_file_handler():
 def test_logging_get_logger():
     logger = logging.get_logger(__name__)
 
-    assert logger.name == "test_logging"
+    assert logger.name == __name__
 
     assert logger.hasHandlers() is True
 
