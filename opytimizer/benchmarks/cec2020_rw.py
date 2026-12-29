@@ -792,6 +792,8 @@ class CEC2020RC33(_CEC2020RC):
         element = xp.asarray(element, dtype=X.dtype)
         energy = xp.einsum("nei,ij,nej->ne", displacements, element, displacements)
         weights = xp.asarray(weights, dtype=X.dtype)
-        sensitivity = (X * -3 * X**2 * energy) @ weights / (X * xp.sum(weights, axis=1))
+        sensitivity = (
+            (X * -3 * X**2 * energy) @ weights / (X * xp.sum(weights, axis=1))
+        )
 
         return xp.sum(X**3 * energy, axis=1), sensitivity, None
