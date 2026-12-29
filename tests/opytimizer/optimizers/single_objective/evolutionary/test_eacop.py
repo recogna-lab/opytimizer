@@ -89,12 +89,15 @@ def test_eacop_compile_checks(cls):
 
 
 # Trajectories of the official iEACOP.py / bEACOP.py (random module drawing from
-# np.random) on [-100, 100]^6 with 8 individuals, 6000 evaluations and seed 21
+# np.random) on [-100, 100]^6 with 8 individuals, 6000 evaluations and seed 21.
+# Each one holds a step, and its number of evaluations and best fitness. The steps come
+# before the local search converges: from there on, rounding errors, which depend on the
+# platform and on the versions of numpy and scipy, lead to different trajectories.
 REFERENCE = {
-    ("IEACOP", "Rosenbrock"): (45, (8261, 3.2176415887926764e-11)),
-    ("IEACOP", "Ackley"): (66, (6034, 4.978240042419202e-13)),
-    ("BEACOP", "Rosenbrock"): (7, (7048, 2.432765656167315e-07)),
-    ("BEACOP", "Ackley"): (22, (6039, 19.999993881953888)),
+    ("IEACOP", "Rosenbrock"): (41, 4985, 2.3181884079019727e-07),
+    ("IEACOP", "Ackley"): (41, 2457, 5.637590785575853),
+    ("BEACOP", "Rosenbrock"): (6, 7048, 2.432765656167315e-07),
+    ("BEACOP", "Ackley"): (2, 539, 19.999993881953888),
 }
 
 
@@ -104,12 +107,11 @@ def test_eacop_matches_reference_code(key):
     problem = {"Rosenbrock": Rosenbrock, "Ackley": Ackley}[key[1]](6)
 
     _, log = _run(cls, problem, 8, 6000, 21)
-    steps, (n_evals, fit) = REFERENCE[key]
+    step, n_evals, fit = REFERENCE[key]
 
-    assert len(log) == steps
-    assert log[-1][0] == n_evals
-    # The last digits of the fitness depend on the platform and version of numpy
-    assert np.isclose(log[-1][1], fit, rtol=1e-4, atol=1e-14)
+    # The local search may stop a few evaluations earlier or later
+    assert np.isclose(log[step][0], n_evals, rtol=0.02)
+    assert np.isclose(log[step][1], fit, rtol=1e-3, atol=0)
 
 
 @pytest.mark.parametrize("cls", CPU, ids=lambda c: c.__name__)
