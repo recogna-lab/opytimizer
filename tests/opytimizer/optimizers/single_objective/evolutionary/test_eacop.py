@@ -104,10 +104,12 @@ def test_eacop_matches_reference_code(key):
     problem = {"Rosenbrock": Rosenbrock, "Ackley": Ackley}[key[1]](6)
 
     _, log = _run(cls, problem, 8, 6000, 21)
-    steps, final = REFERENCE[key]
+    steps, (n_evals, fit) = REFERENCE[key]
 
     assert len(log) == steps
-    assert log[-1] == final
+    assert log[-1][0] == n_evals
+    # The last digits of the fitness depend on the platform and version of numpy
+    assert np.isclose(log[-1][1], fit, rtol=1e-4, atol=1e-14)
 
 
 @pytest.mark.parametrize("cls", CPU, ids=lambda c: c.__name__)
