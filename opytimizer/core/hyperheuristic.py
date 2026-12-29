@@ -217,7 +217,7 @@ class HyperHeuristic(Optimizer):
         args = []
 
         for p in params.values():
-            
+
             if p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD):
                 continue
 
@@ -241,7 +241,7 @@ class HyperHeuristic(Optimizer):
 
         The current optimizer performs the evaluation, as it needs an evaluated
         population for its next `update`. The performance, however, belongs to the
-        optimizer of the last `update`, which may be another one. 
+        optimizer of the last `update`, which may be another one.
 
         Args:
             space: A Space object that will be evaluated.

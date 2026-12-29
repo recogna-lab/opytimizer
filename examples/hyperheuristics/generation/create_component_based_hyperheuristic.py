@@ -2,6 +2,7 @@ import numpy as np
 
 from opytimizer.hyperheuristics.generation import ComponentBasedHyperHeuristic
 
+
 # One should declare available components
 def custom_selection(agents):
     """Custom selection component."""

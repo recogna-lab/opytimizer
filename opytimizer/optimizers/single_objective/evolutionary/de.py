@@ -97,7 +97,6 @@ class DE(Optimizer):
 
         R = r.generate_integer_random_number(0, agent.n_variables)
 
-
         r1 = r.generate_uniform_random_number(size=a.n_variables)
 
         mask = r1 < self.CR
