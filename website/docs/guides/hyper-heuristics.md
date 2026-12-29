@@ -99,6 +99,23 @@ h = HybridHyperHeuristic(
 
 Both hyper-heuristics are used exactly like the selection one: pass them as the optimizer of `Opytimizer`. Their statistics are available through `get_adaptation_statistics()` and `get_hybrid_statistics()`, respectively.
 
+## Component-Based Hyper-Heuristic
+
+A `ComponentBasedHyperHeuristic` generates new algorithms by evolving combinations of components. At every iteration, each algorithm runs for five generations from the current agents, and the agents of the best one are kept. Hence, an iteration uses `population_size * 5 * n_agents` evaluations.
+
+```python
+from opytimizer.hyperheuristics.generation import ComponentBasedHyperHeuristic
+
+# Creates a ComponentBasedHyperHeuristic with the default components
+h = ComponentBasedHyperHeuristic(population_size=10, crossover_rate=0.8, mutation_rate=0.2)
+opt = Opytimizer(space, h, function)
+opt.start(MaxIterations(20))
+
+# Prints out the components of the best algorithm
+stats = h.get_component_statistics()
+print(f"Best algorithm: {stats['best_algorithm']['algorithm']}")
+```
+
 ## Tracking Performance
 
 The `PerformanceTrackingCallback` tracks the performance of each low-level optimizer within a sliding window:

@@ -164,7 +164,7 @@ class PopulationAdaptation(AdaptationMechanism):
 
         # Calculate performance improvement rate
         if len(performance_history) >= 5:
-            recent_improvement = performance_history[-1] - performance_history[-5]
+            recent_improvement = performance_history[-5] - performance_history[-1]
         else:
             recent_improvement = 0
 

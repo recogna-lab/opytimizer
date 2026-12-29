@@ -9,6 +9,9 @@ description: API reference for MultiArmedBandit.
 
 Multi-Armed Bandit selection strategy using Upper Confidence Bound (UCB).
 
+As the performance is minimized, the exploration term is subtracted from its
+average, which is equivalent to applying UCB to the negated performance.
+
 ## Constructor
 
 ```python
