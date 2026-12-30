@@ -101,6 +101,67 @@ def test_environmental_selection_truncation():
     assert len(selected) == 2
 
 
+def _agents_with_fits(fits):
+    agents = []
+    for fit in fits:
+        a = Agent(
+            n_variables=1,
+            n_dimensions=1,
+            n_objectives=len(fit),
+            lower_bound=[0.0],
+            upper_bound=[1.0],
+        )
+        a.fit = np.array(fit)
+        agents.append(a)
+    return agents
+
+
+def _truncation_by_definition(fits, target_size):
+    """Indexes kept when all the distances are recomputed after every removal."""
+    kept = list(range(len(fits)))
+    while len(kept) > target_size:
+        current = fits[kept]
+        dists = np.linalg.norm(current[:, None] - current[None], axis=2)
+        neighbors = np.sort(dists, axis=1)[:, 1:]
+        kept.pop(min(range(len(kept)), key=lambda i: tuple(neighbors[i])))
+    return kept
+
+
+@pytest.mark.parametrize("n_objectives", [2, 3, 10])
+@pytest.mark.parametrize("decimals", [None, 1])
+@pytest.mark.parametrize("target_size", [1, 2, 20, 39, 40])
+def test_truncation_follows_the_definition(n_objectives, decimals, target_size):
+    """Tests truncation against its definition, with tied distances and repeated points."""
+    fits = np.random.default_rng(n_objectives).random((40, n_objectives))
+    if decimals is not None:
+        fits = fits.round(decimals)
+    fits[7] = fits[3]
+    fits[30] = fits[3]
+    agents = _agents_with_fits(fits)
+
+    truncated = SPEA2()._truncation(agents, target_size)
+
+    expected = _truncation_by_definition(fits, target_size)
+    assert [id(a) for a in truncated] == [id(agents[i]) for i in expected]
+
+
+def test_truncation_with_infinite_objectives():
+    """Tests that infinite objectives do not break the truncation."""
+    fits = [
+        [np.inf, 0.0],
+        [0.0, np.inf],
+        [np.inf, 0.1],
+        [1.0, 2.0],
+        [2.0, 1.0],
+        [1.1, 1.9],
+    ]
+    agents = _agents_with_fits(fits)
+
+    for target_size in range(1, len(fits) + 1):
+        truncated = SPEA2()._truncation(agents, target_size)
+        assert len({id(a) for a in truncated}) == target_size
+
+
 def test_update_cycle(dummy_space):
     """Tests a complete cycle of the update function."""
     opt = SPEA2(params={"archive_size": 2})
