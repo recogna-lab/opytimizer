@@ -182,26 +182,43 @@ class SPEA2(MultiObjectiveOptimizer):
 
         Ref: Paper Sec. 3.2 (p. 8)
         """
-        current_agents = list(agents)
+        if len(agents) <= target_size:
+            return list(agents)
 
-        while len(current_agents) > target_size:
-            L = len(current_agents)
-            fits = np.atleast_2d(np.array([a.fit for a in current_agents]))
-            if fits.ndim == 1:
-                fits = fits[:, np.newaxis]
+        fits = np.atleast_2d(np.array([a.fit for a in agents]))
 
-            diff = fits[:, np.newaxis, :] - fits[np.newaxis, :, :]
-            dists = np.linalg.norm(diff, axis=2)
+        # Euclidean distance matrix in objective space
+        diff = fits[:, np.newaxis, :] - fits[np.newaxis, :, :]
+        dists = np.linalg.norm(diff, axis=2)
+        # Infinite objectives have no defined distance to each other
+        dists[np.isnan(dists)] = np.inf
+        np.fill_diagonal(dists, 0.0)
 
-            sorted_dists = np.sort(dists, axis=1)
-            # Remove distance to self (index 0, which is 0.0)
-            neighbor_dists = sorted_dists[:, 1:]
+        # Distances of each agent to its neighbors in ascending order, without itself
+        neighbor_dists = np.sort(dists, axis=1)[:, 1:]
+        remaining = np.arange(len(agents))
 
+        while len(remaining) > target_size:
             # Sec. 3.2 (p. 8): Select agent with lexicographically minimum distance vector (i <=_d j)
-            min_idx = min(range(L), key=lambda i: tuple(neighbor_dists[i]))
-            current_agents.pop(min_idx)
+            candidates = np.arange(len(remaining))
+            for k in range(neighbor_dists.shape[1]):
+                kth_dists = neighbor_dists[candidates, k]
+                candidates = candidates[kth_dists == kth_dists.min()]
+                if len(candidates) == 1:
+                    break
+            min_idx = candidates[0]
 
-        return current_agents
+            # The sorted distances of the others only lose the one to the removed agent
+            removed_dists = np.delete(dists[remaining, remaining[min_idx]], min_idx)
+            neighbor_dists = np.delete(neighbor_dists, min_idx, axis=0)
+            remaining = np.delete(remaining, min_idx)
+
+            position = np.sum(neighbor_dists < removed_dists[:, np.newaxis], axis=1)
+            keep = np.ones(neighbor_dists.shape, dtype=bool)
+            keep[np.arange(len(remaining)), position] = False
+            neighbor_dists = neighbor_dists[keep].reshape(len(remaining), -1)
+
+        return [agents[i] for i in remaining]
 
     def _environmental_selection(
         self, population: List[Agent], archive: List[Agent]
