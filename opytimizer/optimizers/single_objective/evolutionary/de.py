@@ -4,8 +4,6 @@
 import copy
 from typing import Any, Dict, Optional
 
-import numpy as np
-
 import opytimizer.math.distribution as d
 import opytimizer.math.random as r
 import opytimizer.utils.exception as e
@@ -93,7 +91,9 @@ class DE(Optimizer):
 
         """
 
-        a = copy.deepcopy(agent)
+        # Only the position changes, so the other attributes are shared
+        a = copy.copy(agent)
+        a.position = agent.position.copy()
 
         R = r.generate_integer_random_number(0, agent.n_variables)
 
@@ -116,10 +116,12 @@ class DE(Optimizer):
 
         """
 
+        n_agents = len(space.agents)
+
         for i, agent in enumerate(space.agents):
-            C = d.generate_choice_distribution(
-                np.setdiff1d(range(0, len(space.agents)), i), size=3
-            )
+            # Picks among the other agents, by skipping the index of the current one
+            C = d.generate_choice_distribution(n_agents - 1, size=3)
+            C[C >= i] += 1
 
             a = self._mutate_agent(
                 agent, space.agents[C[0]], space.agents[C[1]], space.agents[C[2]]
@@ -128,7 +130,7 @@ class DE(Optimizer):
 
             a.fit = function(a.position)
             if a.fit < agent.fit:
-                agent.position = copy.deepcopy(a.position)
-                agent.fit = copy.deepcopy(a.fit)
+                agent.position = a.position
+                agent.fit = a.fit
 
         self._mark_evaluated(space, function)

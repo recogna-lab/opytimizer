@@ -66,6 +66,42 @@ def test_de_mutate_agent():
     assert agent.position[0][0] != 0
 
 
+def test_de_mutate_agent_keeps_the_original():
+    np.random.seed(0)
+    agents = search.SearchSpace(4, 5, 1, [-5] * 5, [5] * 5).agents
+    positions = [agent.position.copy() for agent in agents]
+
+    trial = de.DE()._mutate_agent(*agents)
+    trial.position += 1.0
+    trial.fit = -1.0
+
+    for agent, position in zip(agents, positions):
+        assert np.array_equal(agent.position, position)
+        assert agent.fit != -1.0
+
+
+def test_de_picks_distinct_parents(monkeypatch):
+    np.random.seed(0)
+    space = search.SearchSpace(5, 2, 1, [-5] * 2, [5] * 2)
+    index = {id(agent): i for i, agent in enumerate(space.agents)}
+    mutate = de.DE._mutate_agent
+    picked = []
+
+    def spy(self, *agents):
+        picked.append([index[id(agent)] for agent in agents])
+        return mutate(self, *agents)
+
+    monkeypatch.setattr(de.DE, "_mutate_agent", spy)
+    optimizer = de.DE()
+    for _ in range(200):
+        optimizer.update(space, Function(lambda x: np.sum(x**2)))
+
+    assert all(len(set(agents)) == 4 for agents in picked)
+    # Every other agent is picked as a parent of every agent
+    pairs = {(agents[0], parent) for agents in picked for parent in agents[1:]}
+    assert len(pairs) == 5 * 4
+
+
 def test_de_update():
     def square(x):
         return np.sum(x**2)
