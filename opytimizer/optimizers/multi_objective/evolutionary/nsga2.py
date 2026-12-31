@@ -3,19 +3,22 @@
 from __future__ import annotations
 
 import functools
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 import numpy as np
 
+import opytimizer.utils.exception as e
 from opytimizer.core import (
     Environment,
     MultiObjectiveOptimizer,
     TensorizedMultiObjectiveOptimizer,
 )
 from opytimizer.core.agent import Agent
+from opytimizer.core.function import Function
 from opytimizer.core.space import _MultiObjectiveSpace, _MultiObjectiveTensorSpace
-from opytimizer.utils import logging
+from opytimizer.utils import cuda, logging
 from opytimizer.utils.operators import (
+    CudaVariation,
     PolynomialMutation,
     PolynomialMutationTensor,
     SBXCrossover,
@@ -24,40 +27,317 @@ from opytimizer.utils.operators import (
 
 logger = logging.get_logger(__name__)
 
-# Upper bound on the number of booleans held by each temporary of the blocked
-# dominance computation
-_DOMINANCE_BLOCK_ELEMENTS = 1 << 26
+# Front of the solutions that are not ranked, which do not survive
+_UNRANKED = np.iinfo(np.int32).max
 
-# Number of non-dominated fronts peeled between two device -> host emptiness checks.
-_PEEL_BATCH_CUDA = 4
+# Largest number of solutions that `NSGA2Cuda` compares in pairs, instead of sorting
+# them, to find their crowding distances and the survivors
+_PAIRWISE_LIMIT = 1 << 12
+
+# The dominance relation takes a single bit per pair of solutions.
+_DOMINANCE_SRC = r"""
+#define UNRANKED 0x7FFFFFFF
+
+// Bit b tells if the solution 32 * w + b dominates the solution j
+template <typename T>
+__device__ inline unsigned int dominance_word(const T* F, int n, int j, int w) {
+    T f[N_OBJ];
+    for (int m = 0; m < N_OBJ; m++) f[m] = F[(long long) j * N_OBJ + m];
+
+    unsigned int word = 0;
+    const int size = min(32, n - 32 * w);
+    for (int b = 0; b < size; b++) {
+        const T* a = F + (long long) (32 * w + b) * N_OBJ;
+        bool no_worse = true, better = false;
+        for (int m = 0; m < N_OBJ; m++) {
+            const T value = a[m];
+            no_worse &= value <= f[m];
+            better |= value < f[m];
+        }
+        word |= (unsigned int) (no_worse && better) << b;
+    }
+    return word;
+}
+
+// First word, from `start`, with a dominator of j that is still active. A solution is
+// never activated again, so the words before the last one that was found are skipped.
+__device__ inline int find_dominator(
+    const unsigned int* dominators, const unsigned int* active, int n, int j, int start
+) {
+    const int n_words = (n + 31) / 32;
+    const unsigned int* words = dominators + (long long) j * n_words;
+    int w = start;
+    while (w < n_words && !(words[w] & active[w])) w++;
+    return w;
+}
+"""
 
 
 @functools.lru_cache(maxsize=None)
-def _get_dominance_kernel(xp):
-    """Fused CUDA kernel computing the full (N, N) Pareto-dominance matrix.
+def _get_fused_kernel(xp: Any, name: str, n_objectives: int) -> Any:
+    """Returns (and memoizes, per array module) a fused kernel of `NSGA2Tensor`."""
+    in_params, out_params, operation = {
+        "dominators": (
+            "raw T F, int32 n",
+            "raw uint32 words",
+            """
+            const int j = i % n, w = i / n;
+            words[(long long) j * ((n + 31) / 32) + w] = dominance_word<T>(&F[0], n, j, w);
+            """,
+        ),
+        "front": (
+            "int32 old_rank, int32 old_start, raw uint32 dominators, "
+            "raw uint32 active, int32 n, int32 front",
+            "int32 rank, int32 start",
+            """
+            rank = old_rank;
+            start = old_start;
+            if (rank == UNRANKED) {
+                start = find_dominator(&dominators[0], &active[0], n, i, start);
+                if (start == (n + 31) / 32) rank = front;
+            }
+            """,
+        ),
+        "active": (
+            "raw int32 ranks, int32 n",
+            "uint32 word",
+            """
+            word = 0;
+            for (int b = 0; b < 32 && 32 * i + b < n; b++)
+                word |= (unsigned int) (ranks[32 * i + b] == UNRANKED) << b;
+            """,
+        ),
+        "tournament": (
+            "float64 u, float64 v, raw int32 ranks, raw T crowding, int32 n",
+            "int64 winner",
+            """
+            const int first = (int) (u * n);
+            const int second = (first + 1 + (int) (v * (n - 1))) % n;
+            const bool wins = ranks[first] < ranks[second]
+                || (ranks[first] == ranks[second]
+                    && crowding[first] > crowding[second]);
+            winner = wins ? first : second;
+            """,
+        ),
+        "gap": (
+            "int32 segment, raw int32 segments, raw T values, int32 size",
+            "T gap",
+            """
+            // Binary searches for the limits of the segment
+            int first = 0, last = i, after = size;
+            while (first < last) {
+                const int middle = (first + last) / 2;
+                if (segments[middle] < segment) first = middle + 1;
+                else last = middle;
+            }
+            last = i + 1;
+            while (last < after) {
+                const int middle = last + (after - last) / 2;
+                if (segments[middle] > segment) after = middle;
+                else last = middle + 1;
+            }
+            last--;
 
-    out[a, b] is True iff F[a] dominates F[b] (no worse in every objective and
-    strictly better in at least one). Each thread scans the M objectives of one
-    pair and exits as soon as it finds an objective where `a` is worse, so no
-    (N, N, M) intermediate is ever written to memory.
-    """
+            if (i == first || i == last) {
+                gap = (T) __longlong_as_double(0x7FF0000000000000LL);
+            } else {
+                const T scale = values[last] - values[first];
+                gap = (values[i + 1] - values[i - 1]) / (scale == 0 ? (T) 1e-9 : scale);
+                if (gap != gap) gap = 0;
+            }
+            """,
+        ),
+    }[name]
 
     return xp.ElementwiseKernel(
-        "int32 ia, int32 ib, raw T F, int32 M",
-        "bool dom",
-        """
-        bool no_worse = true;
-        bool better = false;
-        for (int k = 0; k < M; ++k) {
-            T va = F[ia * M + k];
-            T vb = F[ib * M + k];
-            if (va > vb) { no_worse = false; break; }
-            if (va < vb) { better = true; }
-        }
-        dom = no_worse && better;
-        """,
-        "nsga2_dominance",
+        in_params,
+        out_params,
+        operation,
+        name=f"opytimizer_nsga2_{name}",
+        preamble=f"#define N_OBJ {n_objectives}\n" + _DOMINANCE_SRC,
     )
+
+
+# The parents are the winners of two binary tournaments. The rank of each agent is
+# followed by the bits of its crowding distance
+_MATING_SRC = r"""
+__device__ inline int tournament(
+    const unsigned int words[2], const int* mating, int n_agents
+) {
+    int i, j;
+    distinct_pair(words, n_agents, &i, &j);
+    const bool wins = mating[i] < mating[j]
+        || (mating[i] == mating[j] && mating[n_agents + i] > mating[n_agents + j]);
+    return wins ? i : j;
+}
+
+__device__ inline void select_parents(
+    int pair, const unsigned int words[4], const int* mating, int n_agents,
+    int* first, int* second
+) {
+    *first = tournament(words, mating, n_agents);
+    *second = tournament(words + 2, mating, n_agents);
+}
+"""
+
+# Each block of `compute_crowding` and `find_survivors` handles 32 solutions, one per
+# thread of a warp, and each warp compares them with a slice of the population
+_NSGA2_KERNELS_SRC = (
+    _DOMINANCE_SRC
+    + r"""
+#define N_WARPS (BLOCK_SIZE / 32)
+
+extern "C" __global__ void find_dominators(
+    const REAL* __restrict__ F, unsigned int* __restrict__ dominators, int n
+) {
+    const long long tid = (long long) blockIdx.x * blockDim.x + threadIdx.x;
+    if (tid >= (long long) n * ((n + 31) / 32)) return;
+    const int j = tid % n, w = tid / n;
+    dominators[(long long) j * ((n + 31) / 32) + w] = dominance_word<REAL>(F, n, j, w);
+}
+
+// Ranks the solutions whose dominators are all in the previous fronts, and counts the
+// solutions that are already ranked
+extern "C" __global__ void find_front(
+    const unsigned int* __restrict__ dominators,
+    const unsigned int* __restrict__ active, unsigned int* __restrict__ new_active,
+    int* __restrict__ ranks, int* __restrict__ starts, int* n_ranked, int n, int front
+) {
+    const int j = blockIdx.x * blockDim.x + threadIdx.x;
+    const bool exists = j < n;
+    bool ranked = exists && ranks[j] != UNRANKED;
+    if (exists && !ranked) {
+        starts[j] = find_dominator(dominators, active, n, j, starts[j]);
+        ranked = starts[j] == (n + 31) / 32;
+        if (ranked) ranks[j] = front;
+    }
+
+    const unsigned int word = __ballot_sync(0xFFFFFFFFu, exists && !ranked);
+    if (exists && j % 32 == 0) new_active[j / 32] = word;
+    const int count = __syncthreads_count(exists && ranked);
+    if (threadIdx.x == 0) atomicAdd(n_ranked, count);
+}
+
+// The neighbors of a solution in its front are found without sorting it. Ties are
+// broken by the index.
+extern "C" __global__ void compute_crowding(
+    const REAL* __restrict__ F, const int* __restrict__ ranks,
+    REAL* __restrict__ crowding, int n, int n_fronts
+) {
+    __shared__ REAL extremes[4][BLOCK_SIZE];
+    __shared__ bool neighbors[2][BLOCK_SIZE];
+
+    const int t = threadIdx.x, lane = t % 32, warp = t / 32;
+    const int j = blockIdx.x * 32 + lane;
+    const bool exists = j < n;
+    const int rank = exists ? ranks[j] : UNRANKED;
+    const bool needed = rank < n_fronts;
+
+    REAL f[N_OBJ], previous[N_OBJ], next[N_OBJ], lowest[N_OBJ], highest[N_OBJ];
+    bool has_previous[N_OBJ], has_next[N_OBJ];
+    for (int m = 0; m < N_OBJ; m++) {
+        f[m] = needed ? F[(long long) j * N_OBJ + m] : 0;
+        previous[m] = next[m] = lowest[m] = highest[m] = f[m];
+        has_previous[m] = has_next[m] = false;
+    }
+
+    const int end = needed ? (long long) n * (warp + 1) / N_WARPS : 0;
+    for (int i = (long long) n * warp / N_WARPS; i < end; i++) {
+        if (ranks[i] != rank || i == j) continue;
+        for (int m = 0; m < N_OBJ; m++) {
+            const REAL value = F[(long long) i * N_OBJ + m];
+            if (value < f[m] || (value == f[m] && i < j)) {
+                if (!has_previous[m] || value > previous[m]) previous[m] = value;
+                if (value < lowest[m]) lowest[m] = value;
+                has_previous[m] = true;
+            } else {
+                if (!has_next[m] || value < next[m]) next[m] = value;
+                if (value > highest[m]) highest[m] = value;
+                has_next[m] = true;
+            }
+        }
+    }
+
+    REAL total = 0;
+    bool boundary = false;
+    for (int m = 0; m < N_OBJ; m++) {
+        extremes[0][t] = previous[m];
+        extremes[1][t] = next[m];
+        extremes[2][t] = lowest[m];
+        extremes[3][t] = highest[m];
+        neighbors[0][t] = has_previous[m];
+        neighbors[1][t] = has_next[m];
+        __syncthreads();
+
+        // The first warp merges the slices
+        if (warp == 0 && needed) {
+            for (int k = lane + 32; k < BLOCK_SIZE; k += 32) {
+                if (neighbors[0][k]) {
+                    if (!has_previous[m] || extremes[0][k] > previous[m])
+                        previous[m] = extremes[0][k];
+                    if (extremes[2][k] < lowest[m]) lowest[m] = extremes[2][k];
+                    has_previous[m] = true;
+                }
+                if (neighbors[1][k]) {
+                    if (!has_next[m] || extremes[1][k] < next[m])
+                        next[m] = extremes[1][k];
+                    if (extremes[3][k] > highest[m]) highest[m] = extremes[3][k];
+                    has_next[m] = true;
+                }
+            }
+            boundary |= !has_previous[m] || !has_next[m];
+            const REAL range = highest[m] - lowest[m];
+            const REAL gap = (next[m] - previous[m])
+                / (range == 0 ? (REAL) 1e-9 : range);
+            // The gap between infinite values is undefined
+            if (gap == gap) total += gap;
+        }
+        __syncthreads();
+    }
+
+    if (warp == 0 && exists)
+        crowding[j] = needed && boundary
+            ? (REAL) __longlong_as_double(0x7FF0000000000000LL) : total;
+}
+
+// Finds the position of each solution when they are sorted by rank and, inside a front,
+// by decreasing crowding distance
+extern "C" __global__ void find_survivors(
+    const int* __restrict__ ranks, const REAL* __restrict__ crowding,
+    int* __restrict__ rows, int* __restrict__ new_ranks,
+    REAL* __restrict__ new_crowding, int* __restrict__ mating,
+    int n, int n_agents, int n_fronts
+) {
+    __shared__ int counts[BLOCK_SIZE];
+
+    const int t = threadIdx.x, lane = t % 32, warp = t / 32;
+    const int j = blockIdx.x * 32 + lane;
+    const int rank = j < n ? ranks[j] : UNRANKED;
+    const bool needed = rank < n_fronts;
+    const REAL distance = needed ? crowding[j] : 0;
+
+    int position = 0;
+    const int end = needed ? (long long) n * (warp + 1) / N_WARPS : 0;
+    for (int i = (long long) n * warp / N_WARPS; i < end; i++) {
+        const int other = ranks[i];
+        const REAL value = crowding[i];
+        position += other < rank || (other == rank
+            && (value > distance || (value == distance && i < j)));
+    }
+    counts[t] = position;
+    __syncthreads();
+    if (warp != 0 || !needed) return;
+
+    for (int k = lane + 32; k < BLOCK_SIZE; k += 32) position += counts[k];
+    if (position >= n_agents) return;
+
+    rows[position] = j;
+    new_ranks[position] = mating[position] = rank;
+    new_crowding[position] = distance;
+    mating[n_agents + position] = __float_as_int((float) distance);
+}
+"""
+)
 
 
 class NSGA2(MultiObjectiveOptimizer):
@@ -428,14 +708,15 @@ class NSGA2Tensor(MultiObjectiveOptimizer, TensorizedMultiObjectiveOptimizer):
         self.mutation_operator = mutation_operator or PolynomialMutationTensor(
             env=Environment("numpy", "float32")
         )
-        # Populated in `compile`.
+        self.rank = None
+        self.crowding_distance = None
+
         self._xp = None  # concrete array module (numpy / cupy), NOT the proxy
-        self._use_dom_kernel = False  # fused CUDA dominance kernel available?
-        self._peel_batch = 1  # fronts peeled between two emptiness checks
+        self._use_kernels = False  # fused CUDA kernels available?
+        self._n_rounds = 1  # fronts that the last sorting needed
 
         self.build(params)
 
-        self.DTYPE = None
         logger.info("Class overrided.")
 
     @property
@@ -457,10 +738,7 @@ class NSGA2Tensor(MultiObjectiveOptimizer, TensorizedMultiObjectiveOptimizer):
         self._crowding_distance = crowding_distance
 
     def compile(self, space: _MultiObjectiveTensorSpace) -> None:
-        """Allocates the population buffers and binds the optimizer to the backend.
-
-        `P_tensor` / `F_tensor` hold `2 * n_agents` rows: the current population in
-        the first half and the offspring of the generation in the second one.
+        """Binds the optimizer to the backend of the space.
 
         Args:
             space: A tensorized MultiObjectiveSpace object.
@@ -468,232 +746,249 @@ class NSGA2Tensor(MultiObjectiveOptimizer, TensorizedMultiObjectiveOptimizer):
         """
 
         xp = space.env.xp
-        self.DTYPE = space.env.dtype
-        self.xp_module = xp
 
         self._xp = xp.__wrapped__
-        # The operators must run on the same backend as the space.
+        self._use_kernels = space.env.use_cuda
+        self._n_rounds = 1
+        # The operators must run on the same backend as the space
         self.crossover_operator.env = space.env
         self.mutation_operator.env = space.env
-        self._use_dom_kernel = bool(space.env.use_cuda)
-        # The emptiness check of the peeling loop only costs a device sync on CUDA.
-        self._peel_batch = _PEEL_BATCH_CUDA if space.env.use_cuda else 1
 
-        n = space.n_agents
-        self.n_agents = n
+        self.rank = xp.zeros(space.n_agents, dtype=xp.int32)
+        self.crowding_distance = xp.zeros(space.n_agents, dtype=space.env.dtype)
 
-        self.n_variables = space.n_variables
-        self.n_dimensions = space.n_dimensions
-        self.m = space.n_objectives
+    def _find_dominators(self, F: Any) -> Any:
+        """Computes the bits of the dominance relation, 32 dominators per word."""
 
-        self.rank = xp.zeros(n, dtype=xp.int32)
-        self.crowding_distance = xp.zeros(n, dtype=self.DTYPE)
+        n = len(F)
+        dominators = self._xp.empty(n * ((n + 31) // 32), dtype=np.uint32)
+        kernel = _get_fused_kernel(self._xp, "dominators", F.shape[1])
 
-        self.P_tensor = xp.zeros(
-            (2 * n, self.n_variables, self.n_dimensions), dtype=self.DTYPE
-        )
-        self.F_tensor = xp.zeros((2 * n, self.m), dtype=self.DTYPE)
+        return kernel(F, n, dominators, size=dominators.size)
 
-        self.P_tensor[:n] = xp.asarray(space.X, dtype=self.DTYPE)
-        if space.F is not None:
-            self.F_tensor[:n] = xp.asarray(space.F, dtype=self.DTYPE)
+    def _find_fronts(self, state: Tuple[Any, ...], fronts: range) -> np.ndarray:
+        """Finds some fronts with the CUDA kernels.
 
-        self._LB = space.lb.reshape(1, self.n_variables, -1)
-        self._UB = space.ub.reshape(1, self.n_variables, -1)
+        Args:
+            state: Bits of the dominance relation, rank of each solution, first word
+                that may have an active dominator of each solution, and bits of the
+                active solutions. The last three are updated.
+            fronts: Fronts to be found.
 
-    def _dominance_matrix(self, F: Any, xp) -> Any:
-        """Returns D with D[i, j] = True iff solution i dominates solution j."""
-        N, M = F.shape
+        Returns:
+            (np.ndarray): Number of solutions up to each one of the fronts.
 
-        if self._use_dom_kernel:
-            try:
-                idx = xp.arange(N, dtype=xp.int32)
-                return _get_dominance_kernel(xp)(
-                    idx[:, xp.newaxis],
-                    idx[xp.newaxis, :],
-                    xp.ascontiguousarray(F),
-                    M,
-                )
-            except Exception as exc:  # pragma: no cover - depends on CUDA runtime
-                logger.warning(
-                    "NSGA2Tensor: fused dominance kernel unavailable (%s). "
-                    "Falling back to blocked array operations.",
-                    exc,
-                )
-                self._use_dom_kernel = False
+        """
 
-        # Blocked fallback: rows are processed in chunks so that the (chunk, N, M)
-        # temporaries stay below `_DOMINANCE_BLOCK_ELEMENTS` booleans
-        D = xp.empty((N, N), dtype=bool)
-        chunk = max(1, _DOMINANCE_BLOCK_ELEMENTS // max(1, N * M))
-        Fj = F[xp.newaxis, :, :]
-        for start in range(0, N, chunk):
-            Fi = F[start : start + chunk, xp.newaxis, :]
-            D[start : start + chunk] = xp.all(Fi <= Fj, axis=2) & xp.any(
-                Fi < Fj, axis=2
+        xp = self._xp
+        dominators, ranks, starts, active = state
+        n = len(ranks)
+
+        for front in fronts:
+            _get_fused_kernel(xp, "front", 1)(
+                ranks, starts, dominators, active, n, front, ranks, starts
             )
+            _get_fused_kernel(xp, "active", 1)(ranks, n, active)
 
-        return D
+        limits = xp.arange(fronts.start, fronts.stop, dtype=xp.int32)
+        return xp.sum(ranks <= limits[:, None], axis=1).get()
 
-    def _nondominated_sort(self, F: Any, xp) -> Any:
-        """Tensorized non-dominated sorting.
-
-        Fronts are peeled one at a time: a single matrix-vector product removes the
-        current front from the domination counters of all remaining solutions.
-
-        Args:
-            F: Objective values of shape (N, M).
-            xp: Array module (numpy / cupy).
-
-        Returns:
-            (Any): Front index (rank) of each solution, of shape (N,).
-
-        """
-
-        N = F.shape[0]
-
-        D = self._dominance_matrix(F, xp)
-        # c[j]: number of not-yet-ranked solutions that dominate j
-        c = D.sum(axis=0).astype(xp.int32)
-
-        Df = D.astype(F.dtype)
-
-        r = xp.zeros(N, dtype=xp.int32)
-        k = 0
-        p = c == 0  # mask of the current front
-
-        while True:
-            # Several fronts are peeled between two emptiness checks, since each
-            # check is a blocking device -> host copy on CUDA. Extra iterations on
-            # an empty front are harmless: `p` stays all-False.
-            for _ in range(self._peel_batch):
-                r = xp.where(p, xp.int32(k), r)
-
-                p_float = p.astype(F.dtype)
-                dominated_by_front = (p_float @ Df).astype(xp.int32)
-                # Subtracting `p` drives the ranked solutions to -1, so they never
-                # satisfy `c == 0` again
-                c = c - dominated_by_front - p.astype(xp.int32)
-
-                k += 1
-                p = c == 0
-
-            if not bool(xp.any(p)):
-                break
-
-        return r
-
-    def _crowding_by_rank(self, F: Any, rank: Any, xp) -> Any:
-        """Crowding distance of every solution within its own front, in one shot.
-
-        For each objective, the solutions are sorted by (rank, value), so every front
-        becomes a contiguous segment and the neighbours of a solution are the
-        adjacent positions of that segment.
+    def _nondominated_sort(self, F: Any, n_required: int) -> Tuple[Any, int]:
+        """Non-dominated sorting, which stops after ranking enough solutions.
 
         Args:
             F: Objective values of shape (N, M).
-            rank: Front index of each solution, of shape (N,).
-            xp: Array module (numpy / cupy).
+            n_required: Minimum number of solutions to be ranked.
 
         Returns:
-            (Any): Crowding distance of shape (N,); boundary solutions get inf.
+            (Tuple[Any, int]): Front index of each solution and number of fronts that
+                hold the first `n_required` solutions.
 
         """
 
-        N, M = F.shape
-        pos = xp.arange(N)
-        prev_pos = xp.maximum(pos - 1, 0)
-        next_pos = xp.minimum(pos + 1, N - 1)
-        rank_key = rank.astype(F.dtype)
+        xp, n = self._xp, len(F)
+        ranks = xp.full(n, _UNRANKED, dtype=xp.int32)
 
-        dist = xp.zeros((N, M), dtype=F.dtype)
-        for m in range(M):
-            f = F[:, m]
-            order = xp.lexsort(xp.stack([f, rank_key]))  # last key is the primary one
-            r_sorted = rank[order]
-            f_sorted = f[order]
+        if self._use_kernels:
+            starts = xp.zeros(n, dtype=xp.int32)
+            active = xp.full((n + 31) // 32, 0xFFFFFFFF, dtype=xp.uint32)
+            state = self._find_dominators(F), ranks, starts, active
 
-            # First / last sorted position of the front each position belongs to
-            first = xp.searchsorted(r_sorted, r_sorted, side="left")
-            last = xp.searchsorted(r_sorted, r_sorted, side="right") - 1
+            fronts = range(self._n_rounds)
+            while True:
+                n_ranked = self._find_fronts(state, fronts)
+                if n_ranked[-1] >= n_required:
+                    break
+                fronts = range(fronts.stop, fronts.stop + max(1, fronts.stop // 2))
+            self._n_rounds = fronts[int(np.argmax(n_ranked >= n_required))] + 1
 
-            value_range = f_sorted[last] - f_sorted[first]
-            value_range = xp.where(value_range == 0, 1e-9, value_range)
+            return ranks, self._n_rounds
 
-            # Neighbours may cross a front border only at boundary positions, which
-            # are overwritten with inf right below
-            gap = (f_sorted[next_pos] - f_sorted[prev_pos]) / value_range
-            boundary = (pos == first) | (pos == last)
-            gap = xp.where(boundary, xp.inf, gap)
+        no_worse = xp.ones((n, n), dtype=bool)
+        for f in F.T:
+            no_worse &= f[:, None] <= f
+        dominance = (no_worse & ~no_worse.T).astype(xp.float32)
+        n_dominators = dominance.sum(axis=0)
 
-            dist[order, m] = gap
+        n_ranked = n_fronts = 0
+        while n_ranked < n_required:
+            front = xp.flatnonzero(n_dominators == 0)
+            ranks[front] = n_fronts
+            n_dominators -= dominance[front].sum(axis=0)
+            n_dominators[front] = -1
+            n_ranked += len(front)
+            n_fronts += 1
 
-        return xp.sum(dist, axis=1)
+        return ranks, n_fronts
 
-    def _combined_rank_and_crowding(self, F: Any, xp):
-        """Computes the rank and the crowding distance of every solution.
+    def _compute_crowding(self, F: Any, ranks: Any, n_fronts: int) -> Any:
+        """Crowding distance of every solution within its own front.
 
         Args:
             F: Objective values of shape (N, M).
-            xp: Array module (numpy / cupy).
+            ranks: Front index of each solution, of shape (N,).
+            n_fronts: Number of fronts whose distances are needed.
 
         Returns:
-            (Tuple[Any, Any]): Ranks and crowding distances, both of shape (N,).
-
+            (Any): Crowding distance of shape (N,), infinite for boundary solutions.
         """
 
-        rank = self._nondominated_sort(F, xp)
-        crowding = self._crowding_by_rank(F, rank, xp)
+        xp, (n, n_objectives) = self._xp, F.shape
 
-        return rank, crowding
+        # Sorting by (objective, rank, value) makes each front a contiguous segment
+        objectives = xp.arange(n_objectives, dtype=xp.int32)[:, None]
+        segments = (xp.minimum(ranks, n_fronts) + (n_fronts + 1) * objectives).ravel()
+        values = F.T.ravel()
+        order = xp.lexsort(xp.stack((values, segments.astype(F.dtype))))
+        segments, values = segments[order], values[order]
 
-    def _tournament_selection_indices(self, n: int, xp) -> Any:
-        """Selects `n` parents through binary tournaments (crowded comparison).
+        if self._use_kernels:
+            kernel = _get_fused_kernel(xp, "gap", 1)
+            gaps = kernel(segments, segments, values, len(order))
+        else:
+            first = xp.searchsorted(segments, segments, side="left")
+            last = xp.searchsorted(segments, segments, side="right") - 1
+            position = xp.arange(len(order))
+            previous = values[xp.maximum(position - 1, 0)]
+            following = values[xp.minimum(position + 1, len(order) - 1)]
+
+            scale = values[last] - values[first]
+            gaps = (following - previous) / xp.where(scale == 0, 1e-9, scale)
+            # The gap between infinite values is undefined
+            gaps = xp.where(xp.isnan(gaps), 0, gaps)
+            gaps = xp.where((position == first) | (position == last), xp.inf, gaps)
+
+        distances = xp.empty(len(order), dtype=F.dtype)
+        distances[order] = gaps
+
+        return distances.reshape(n_objectives, n).sum(axis=0)
+
+    def _select(
+        self, space: _MultiObjectiveTensorSpace, X_off: Any, F_off: Any
+    ) -> None:
+        """Selects the next population from the union of parents and offspring.
 
         Args:
-            n: Population size (and number of tournaments).
-            xp: Array module (numpy / cupy).
-
-        Returns:
-            (Any): Indices of the selected parents, of shape (n,).
+            space: Space containing the parents.
+            X_off: Decision variables of the offspring.
+            F_off: Objective values of the offspring.
 
         """
 
-        # The random offset in [1, n) guarantees two distinct competitors
-        i = xp.random.randint(0, n, size=n)
-        j = (i + xp.random.randint(1, n, size=n)) % n
+        F = self._xp.concatenate([space.F, F_off], axis=0)
 
-        ri, rj = self.rank[i], self.rank[j]
-        ci, cj = self.crowding_distance[i], self.crowding_distance[j]
+        ranks, n_fronts = self._nondominated_sort(F, space.X.shape[0])
+        crowding = self._compute_crowding(F, ranks, n_fronts)
 
-        prefer_i = (ri < rj) | ((ri == rj) & (ci > cj))
+        self._replace(space, X_off, F, ranks, crowding, n_fronts)
+
+    def _sort_solutions(self, ranks: Any, crowding: Any, n_agents: int) -> Any:
+        """Sorts by rank and, inside a front, by decreasing crowding distance."""
+
+        xp = self._xp
+        keys = xp.stack((-crowding, ranks.astype(crowding.dtype)))
+
+        return xp.lexsort(keys)[:n_agents]
+
+    def _replace(
+        self,
+        space: _MultiObjectiveTensorSpace,
+        X_off: Any,
+        F: Any,
+        ranks: Any,
+        crowding: Any,
+        n_fronts: int,
+    ) -> None:
+        """Replaces the population by the best solutions.
+
+        Args:
+            space: Space containing the parents.
+            X_off: Decision variables of the offspring.
+            F: Objective values of the parents, followed by the ones of the offspring.
+            ranks: Front index of each row of `F`.
+            crowding: Crowding distance of each row of `F`.
+            n_fronts: Number of fronts that hold the survivors.
+
+        """
+
+        rows = self._sort_solutions(ranks, crowding, space.X.shape[0])
+
+        space.X = self._xp.concatenate([space.X, X_off], axis=0)[rows]
+        space.F = F[rows]
+        self.rank, self.crowding_distance = ranks[rows], crowding[rows]
+
+    def _tournament_selection(self, n_parents: int) -> Any:
+        """Selects parents through binary tournaments (crowded comparison).
+
+        Args:
+            n_parents: Number of parents.
+
+        Returns:
+            (Any): Indices of the selected parents, of shape (n_parents,).
+
+        """
+
+        xp, n_agents = self._xp, len(self.rank)
+
+        # Two different competitors. `randint` would synchronize the GPU with the host
+        u = xp.random.random((2, n_parents))
+        if self._use_kernels:
+            kernel = _get_fused_kernel(xp, "tournament", 1)
+            return kernel(u[0], u[1], self.rank, self.crowding_distance, n_agents)
+
+        i = (u[0] * n_agents).astype(xp.int64)
+        j = (i + 1 + (u[1] * (n_agents - 1)).astype(xp.int64)) % n_agents
+
+        rank_i, rank_j = self.rank[i], self.rank[j]
+        crowding_i, crowding_j = self.crowding_distance[i], self.crowding_distance[j]
+        prefer_i = (rank_i < rank_j) | ((rank_i == rank_j) & (crowding_i > crowding_j))
+
         return xp.where(prefer_i, i, j)
 
-    def _environmental_selection(self, F_combined: Any, xp, n: int):
-        """Selects the `n` survivors of the union of parents and offspring.
+    def _create_offspring(self, space: _MultiObjectiveTensorSpace) -> Any:
+        """Creates two children for each pair of parents.
 
         Args:
-            F_combined: Objective values of the union, of shape (N, M).
-            xp: Array module (numpy / cupy).
-            n: Number of survivors.
+            space: Space containing the parents.
 
         Returns:
-            (Tuple[Any, Any, Any]): Indices of the survivors, and the ranks and
-                crowding distances of the whole union.
+            (Any): Decision variables of the offspring.
 
         """
 
-        rank, crowding = self._combined_rank_and_crowding(F_combined, xp)
+        xp, n_pairs = self._xp, space.X.shape[0] // 2
+        parents = self._tournament_selection(2 * n_pairs)
 
-        # Sorts by rank and, inside a front, by decreasing crowding distance
-        # (`lexsort` uses the last key as the primary one)
-        keys = xp.vstack((-crowding, rank))
-        order = xp.lexsort(keys)
-        best_idx = order[:n]
+        X_off = self.crossover_operator(
+            space.X[parents[:n_pairs]], space.X[parents[n_pairs:]], space.lb, space.ub
+        )
+        X_off = xp.concatenate(X_off, axis=0)
 
-        return best_idx, rank, crowding
+        return self.mutation_operator(X_off, space.lb, space.ub).astype(
+            space.X.dtype, copy=False
+        )
 
-    def update(self, space: _MultiObjectiveTensorSpace, function) -> None:
+    def update(self, space: _MultiObjectiveTensorSpace, function: Function) -> None:
         """Performs one generation: creates, evaluates and selects the offspring.
 
         Args:
@@ -702,51 +997,11 @@ class NSGA2Tensor(MultiObjectiveOptimizer, TensorizedMultiObjectiveOptimizer):
 
         """
 
-        xp = self._xp
-        n = self.n_agents
+        X_off = self._create_offspring(space)
+        F_off = self._compute_fit(space, function, X_off)
+        self._select(space, X_off, F_off)
 
-        # Each pair of parents yields two children, so n // 2 pairs are enough
-        sel_idx = self._tournament_selection_indices(n, xp)
-        half = n // 2
-
-        idx1 = sel_idx[:half]
-        idx2 = sel_idx[half : half * 2]
-
-        P1 = self.P_tensor[idx1]
-        P2 = self.P_tensor[idx2]
-
-        LB = self._LB[0]
-        UB = self._UB[0]
-
-        P_cross = self.crossover_operator(P1, P2, LB, UB)
-        P_cross = xp.vstack(P_cross)
-
-        P_children = self.mutation_operator(P_cross, LB, UB)
-
-        # Offspring are written to the second half of the buffers, right after the
-        # current population, so that the union needs no concatenation
-        num_children = P_children.shape[0]
-        self.P_tensor[n : n + num_children] = P_children
-
-        F_children = function(P_children, xp=xp)
-        self.F_tensor[n : n + num_children] = F_children
-
-        F_combined = self.F_tensor[: n + num_children]
-
-        best_idx, rank_combined, crowding_combined = self._environmental_selection(
-            F_combined, xp, n
-        )
-
-        self.P_tensor[:n] = self.P_tensor[best_idx]
-        self.F_tensor[:n] = self.F_tensor[best_idx]
-
-        space.X[:n] = self.P_tensor[:n]
-        space.F = self.F_tensor[:n]
-
-        self.rank = rank_combined[best_idx]
-        self.crowding_distance = crowding_combined[best_idx]
-
-    def evaluate(self, space: _MultiObjectiveTensorSpace, function) -> None:
+    def evaluate(self, space: _MultiObjectiveTensorSpace, function: Function) -> None:
         """Evaluates the initial population and computes its ranks and crowding.
 
         Offspring are evaluated inside `update`, so this method replaces itself
@@ -758,14 +1013,242 @@ class NSGA2Tensor(MultiObjectiveOptimizer, TensorizedMultiObjectiveOptimizer):
 
         """
 
-        xp = self._xp
-
-        F = function(self.P_tensor[: self.n_agents], xp=xp)
-        self.F_tensor[: self.n_agents] = F
-        space.F = self.F_tensor[: self.n_agents]
-
-        self.rank, self.crowding_distance = self._combined_rank_and_crowding(
-            self.F_tensor[: self.n_agents], xp
-        )
+        space.F = self._compute_fit(space, function, space.X)
+        self.rank, n_fronts = self._nondominated_sort(space.F, space.n_agents)
+        self.crowding_distance = self._compute_crowding(space.F, self.rank, n_fronts)
 
         self.evaluate = lambda: None
+
+
+class NSGA2Cuda(NSGA2Tensor):
+    """NSGA-II with CuPy RawKernels.
+
+    References:
+        J. K. Salmon, M. A. Moraes, R. O. Dror and D. E. Shaw.
+        Parallel random numbers: As easy as 1, 2, 3.
+        International Conference for High Performance Computing (2011).
+
+    """
+
+    def __init__(
+        self,
+        params: dict = None,
+        crossover_operator=None,
+        mutation_operator=None,
+    ) -> None:
+        """Initialization method.
+
+        Args:
+            params: Contains key-value parameters to the meta-heuristics.
+            crossover_operator: Tensorized crossover operator applied to the parents.
+            mutation_operator: Tensorized mutation operator applied to the children.
+
+        """
+
+        super().__init__(params, crossover_operator, mutation_operator)
+
+        # Populated in `compile`
+        self._options = None  # constants of the kernels
+        self._variation = None  # kernel that creates the offspring
+        self._mating = None  # (2 * n_agents,) ranks and crowding distances
+        self._n_agents = None  # number of agents, stored on the device
+
+    def compile(self, space: _MultiObjectiveTensorSpace) -> None:
+        """Binds the optimizer to the space and compiles the kernels.
+
+        Args:
+            space: A tensorized MultiObjectiveSpace object.
+
+        """
+
+        if not space.env.use_cuda:
+            raise e.ValueError("`NSGA2Cuda` requires a space with the `cupy` backend")
+
+        super().compile(space)
+
+        dtype = space.X.dtype
+        self._options = (
+            f"-DREAL={cuda.real_type(dtype)}",
+            f"-DN_OBJ={space.n_objectives}",
+            f"-DBLOCK_SIZE={cuda.BLOCK_SIZE}",
+        )
+        self._n_agents = self._xp.asarray(space.n_agents, dtype=np.int32)
+        self._variation = CudaVariation(space, space.n_agents // 2, 2, _MATING_SRC)
+        for name in (
+            "find_dominators",
+            "find_front",
+            "compute_crowding",
+            "find_survivors",
+        ):
+            self._get_kernel(name).compile()
+        cuda.get_copy_kernel(self._xp, dtype, space.n_objectives).compile()
+
+    def _get_kernel(self, name: str) -> Any:
+        return cuda.get_kernel(self._xp, _NSGA2_KERNELS_SRC, name, self._options)
+
+    def _find_dominators(self, F: Any) -> Any:
+        """Computes the bits of the dominance relation, 32 dominators per word."""
+
+        n = len(F)
+        n_words = (n + 31) // 32
+        dominators = self._xp.empty(n * n_words, dtype=np.uint32)
+        cuda.launch(
+            self._get_kernel("find_dominators"),
+            n * n_words,
+            F,
+            dominators,
+            np.int32(n),
+        )
+
+        return dominators
+
+    def _find_fronts(self, state: Tuple[Any, ...], fronts: range) -> np.ndarray:
+        """Finds some fronts with the CUDA kernels.
+
+        Args:
+            state: Bits of the dominance relation, rank of each solution, first word
+                that may have an active dominator of each solution, and bits of the
+                active solutions. The last three are updated.
+            fronts: Fronts to be found.
+
+        Returns:
+            (np.ndarray): Number of solutions up to each one of the fronts.
+
+        """
+
+        dominators, ranks, starts, active = state
+        n, n_ranked = len(ranks), self._xp.zeros(len(fronts), dtype=np.int32)
+        kernel = self._get_kernel("find_front")
+
+        source, target = active, self._xp.empty_like(active)
+        for k, front in enumerate(fronts):
+            cuda.launch(
+                kernel,
+                n,
+                dominators,
+                source,
+                target,
+                ranks,
+                starts,
+                n_ranked[k:],
+                np.int32(n),
+                np.int32(front),
+            )
+            source, target = target, source
+        if source is not active:
+            active[:] = source
+
+        return n_ranked.get()
+
+    def _compute_crowding(self, F: Any, ranks: Any, n_fronts: int) -> Any:
+        """Crowding distance of every solution within its own front.
+
+        Args:
+            F: Objective values of shape (N, M).
+            ranks: Front index of each solution, of shape (N,).
+            n_fronts: Number of fronts whose distances are needed.
+
+        Returns:
+            (Any): Crowding distance of shape (N,), infinite for boundary solutions.
+
+        """
+
+        n, n_objectives = F.shape
+        if n > _PAIRWISE_LIMIT or n * n_objectives > 4 * _PAIRWISE_LIMIT:
+            return super()._compute_crowding(F, ranks, n_fronts)
+
+        crowding = self._xp.empty(n, dtype=F.dtype)
+        cuda.launch(
+            self._get_kernel("compute_crowding"),
+            (n + 31) // 32 * cuda.BLOCK_SIZE,
+            F,
+            ranks,
+            crowding,
+            np.int32(n),
+            np.int32(n_fronts),
+        )
+
+        return crowding
+
+    def _set_mating(self) -> None:
+        """Stores the ranks and the crowding distances in the format of the kernel."""
+
+        crowding = self.crowding_distance.astype(np.float32).view(np.int32)
+        self._mating = self._xp.concatenate([self.rank, crowding])
+
+    def _create_offspring(self, space: _MultiObjectiveTensorSpace) -> Any:
+        """Creates two children for each pair of parents.
+
+        Args:
+            space: Space containing the parents.
+
+        Returns:
+            (Any): Decision variables of the offspring.
+
+        """
+
+        operators = self.crossover_operator, self.mutation_operator
+        if not self._variation.supports(*operators):
+            return super()._create_offspring(space)
+
+        return self._variation(space.X, *operators, self._mating, space.X.shape[0])
+
+    def _replace(
+        self,
+        space: _MultiObjectiveTensorSpace,
+        X_off: Any,
+        F: Any,
+        ranks: Any,
+        crowding: Any,
+        n_fronts: int,
+    ) -> None:
+        """Replaces the population by the best solutions.
+
+        Args:
+            space: Space containing the parents.
+            X_off: Decision variables of the offspring.
+            F: Objective values of the parents, followed by the ones of the offspring.
+            ranks: Front index of each row of `F`.
+            crowding: Crowding distance of each row of `F`.
+            n_fronts: Number of fronts that hold the survivors.
+
+        """
+
+        xp, n, n_agents = self._xp, len(F), space.X.shape[0]
+
+        if n <= _PAIRWISE_LIMIT:
+            rows = xp.empty(n_agents, dtype=np.int32)
+            self.rank = xp.empty(n_agents, dtype=np.int32)
+            self.crowding_distance = xp.empty(n_agents, dtype=crowding.dtype)
+            self._mating = xp.empty(2 * n_agents, dtype=np.int32)
+            cuda.launch(
+                self._get_kernel("find_survivors"),
+                (n + 31) // 32 * cuda.BLOCK_SIZE,
+                ranks,
+                crowding,
+                rows,
+                self.rank,
+                self.crowding_distance,
+                self._mating,
+                np.int32(n),
+                np.int32(n_agents),
+                np.int32(n_fronts),
+            )
+        else:
+            rows = self._sort_solutions(ranks, crowding, n_agents).astype(np.int32)
+            self.rank, self.crowding_distance = ranks[rows], crowding[rows]
+            self._set_mating()
+
+        space.X, space.F = cuda.copy_rows(xp, space.X, X_off, F, rows, self._n_agents)
+
+    def evaluate(self, space: _MultiObjectiveTensorSpace, function: Function) -> None:
+        """Evaluates the initial population and computes its ranks and crowding.
+
+        Args:
+            space: A tensorized MultiObjectiveSpace object.
+            function: A Function object that will be used as the objective function.
+
+        """
+
+        super().evaluate(space, function)
+        self._set_mating()

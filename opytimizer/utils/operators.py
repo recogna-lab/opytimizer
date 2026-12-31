@@ -9,7 +9,43 @@ from typing_extensions import Literal
 import opytimizer.utils.exception as e
 from opytimizer.core import Environment
 from opytimizer.core.agent import Agent
-from opytimizer.utils.cuda import VARIATION_SRC
+from opytimizer.utils import cuda
+
+# Variation operators of a single variable, where `u` is uniform in [0, 1)
+_VARIATION_SRC = r"""
+// Child of the simulated binary crossover next to the lowest or the highest parent
+template <typename T>
+__device__ inline T sbx_child(T x1, T x2, T lb, T ub, T eta, T u, bool highest) {
+    const T low = x1 < x2 ? x1 : x2, high = x1 < x2 ? x2 : x1;
+    const T diff = high - low;
+    const T delta = diff > (T) 1e-14 ? diff : (T) 1e-14;
+    const T room = highest ? ub - high : low - lb;
+
+    const T alpha = (T) 2 - pow((T) 1 + (T) 2 * room / delta, -(eta + (T) 1));
+    T base = u * alpha;
+    if (base > (T) 1) base = (T) 1 / ((T) 2 - base);
+    const T spread = pow(base > (T) 1e-14 ? base : (T) 1e-14, (T) 1 / (eta + (T) 1));
+
+    const T child = (T) 0.5 * ((low + high) + (highest ? spread : -spread) * delta);
+    return child < lb ? lb : (child > ub ? ub : child);
+}
+
+template <typename T>
+__device__ inline T polynomial_mutation(T x, T lb, T ub, T eta, T u) {
+    const T range = ub - lb;
+    const T scale = range > (T) 1e-14 ? range : (T) 1e-14;
+    const bool down = u <= (T) 0.5;
+
+    T room = (T) 1 - (down ? x - lb : ub - x) / scale;
+    room = pow(room > (T) 0 ? room : (T) 0, eta + (T) 1);
+    const T v = (T) 2 * (down ? u : (T) 1 - u);
+    T base = v + ((T) 1 - v) * room;
+    base = pow(base > (T) 1e-14 ? base : (T) 1e-14, (T) 1 / (eta + (T) 1));
+
+    const T child = x + (down ? base - (T) 1 : (T) 1 - base) * range;
+    return child < lb ? lb : (child > ub ? ub : child);
+}
+"""
 
 # HELPER FUNCTIONS
 
@@ -76,7 +112,8 @@ def _get_variation_kernel(xp: Any, name: str) -> Any:
             "T x1, T x2, T lb, T ub, T gate, T gene, T u, T swap, "
             "T eta, T rate, T gene_rate",
             "T c1, T c2",
-            active + """
+            active
+            + """
             c1 = x1;
             c2 = x2;
             if (active) {
@@ -91,7 +128,8 @@ def _get_variation_kernel(xp: Any, name: str) -> Any:
             "T x1, T x2, T lb, T ub, T gate, T gene, T u, "
             "T eta, T rate, T gene_rate",
             "T c1",
-            active + """
+            active
+            + """
             c1 = active
                 ? sbx_child<T>(x1, x2, lb, ub, eta, u, gene < (T) 0.5 * gene_rate)
                 : x1;
@@ -113,7 +151,7 @@ def _get_variation_kernel(xp: Any, name: str) -> Any:
         out_params,
         operation,
         name=f"opytimizer_{name}",
-        preamble=VARIATION_SRC,
+        preamble=_VARIATION_SRC,
     )
 
 
@@ -948,3 +986,199 @@ class PolynomialMutationTensor:
         X_new = xp.clip(X + deltaq * (ub - lb), lb, ub)
 
         return xp.where(active, X_new, X)
+
+
+# CUDA OPERATORS
+
+# The function `select_parents`, given by each optimizer, goes between both sources
+_PARENTS_SRC = r"""
+// Two different integers in [0, n)
+__device__ inline void distinct_pair(
+    const unsigned int words[2], int n, int* first, int* second
+) {
+    *first = below(words[0], n);
+    *second = n > 1 ? (*first + 1 + below(words[1], n - 1)) % n : *first;
+}
+"""
+
+_OFFSPRING_SRC = r"""
+#define GENES 4
+
+__device__ inline REAL mutate(
+    REAL x, REAL low, REAL high, REAL eta, unsigned long long rate,
+    unsigned int gene, unsigned int u
+) {
+    return gene < rate
+        ? polynomial_mutation<REAL>(x, low, high, eta, uniform<REAL>(u)) : x;
+}
+
+// Each thread creates GENES consecutive genes of the children of a pair of parents.
+// The second children are stored after the first ones.
+extern "C" __global__ void create_offspring(
+    const REAL* __restrict__ X, REAL* __restrict__ O,
+    const int* __restrict__ mating, int mating_size,
+    const REAL* __restrict__ lb, const REAL* __restrict__ ub,
+    const unsigned int* __restrict__ key, unsigned int generation,
+    REAL sbx_eta, unsigned long long sbx_rate, unsigned long long gene_rate,
+    REAL mutation_eta, unsigned long long mutation_rate,
+    int n_pairs, int n_variables, int n_dimensions
+) {
+    const int size = n_variables * n_dimensions;
+    const int n_groups = (size + GENES - 1) / GENES;
+    const long long tid = (long long) blockIdx.x * blockDim.x + threadIdx.x;
+    if (tid >= (long long) n_pairs * n_groups) return;
+    const int i = (int) (tid / n_groups);
+    const int start = (int) (tid % n_groups) * GENES;
+
+    // Drawn once per pair: every thread of the pair gets the same words
+    unsigned int p[4] = {(unsigned int) i, 0u, generation, 1u};
+    philox(p, key[0], key[1]);
+    unsigned int q[4] = {(unsigned int) i, 1u, generation, 1u};
+    philox(q, key[0], key[1]);
+    const unsigned int words[4] = {p[0], p[1], p[3], q[0]};
+    int first, second;
+    select_parents(i, words, mating, mating_size, &first, &second);
+    const REAL* x1 = X + (long long) first * size;
+    const REAL* x2 = X + (long long) second * size;
+    const bool crossover = p[2] < sbx_rate;
+    REAL* children = O + (long long) i * size;
+
+    for (int g = start; g < start + GENES && g < size; g++) {
+        const int v = g / n_dimensions;
+        const REAL low = lb[v], high = ub[v];
+        REAL a = x1[g], b = x2[g];
+        if (low != high) {
+            unsigned int w[4] = {(unsigned int) i, (unsigned int) g, generation, 0u};
+            philox(w, key[0], key[1]);
+            const bool active = crossover && w[0] < gene_rate
+                && fabs(a - b) > (REAL) 1e-14;
+            const REAL u = uniform<REAL>(w[1]);
+#if N_CHILDREN == 1
+            if (active)
+                a = sbx_child<REAL>(a, b, low, high, sbx_eta, u, w[0] < gene_rate / 2);
+            a = mutate(a, low, high, mutation_eta, mutation_rate, w[2], w[3]);
+#else
+            if (active) {
+                const REAL lowest = sbx_child<REAL>(a, b, low, high, sbx_eta, u, false);
+                const REAL highest = sbx_child<REAL>(a, b, low, high, sbx_eta, u, true);
+                const bool swap = w[2] >> 31;
+                a = swap ? highest : lowest;
+                b = swap ? lowest : highest;
+            }
+            unsigned int m[4] = {(unsigned int) i, (unsigned int) g, generation, 2u};
+            philox(m, key[0], key[1]);
+            a = mutate(a, low, high, mutation_eta, mutation_rate, m[0], m[1]);
+            b = mutate(b, low, high, mutation_eta, mutation_rate, m[2], m[3]);
+#endif
+        }
+        children[g] = a;
+#if N_CHILDREN == 2
+        children[(long long) n_pairs * size + g] = b;
+#endif
+    }
+}
+"""
+
+
+class CudaVariation:
+    """
+    Mating selection, SBX and polynomial mutation in a single CUDA kernel, which also
+    generates its own random numbers. It is shared by the `*Cuda` optimizers.
+    """
+
+    def __init__(
+        self, space: Any, n_pairs: int, n_children: int, select_parents: str
+    ) -> None:
+        """Initialization method.
+
+        Args:
+            space: Tensorized space, whose backend should be `cupy`.
+            n_pairs: Number of pairs of parents.
+            n_children: Number of children per pair of parents (1 or 2).
+            select_parents: CUDA source of the function that selects the parents:
+                `void select_parents(int pair, const unsigned int words[4],
+                const int* mating, int mating_size, int* first, int* second)`.
+                The words are random and may be used by `distinct_pair`.
+
+        """
+
+        xp = space.env.xp.__wrapped__
+        dtype = space.X.dtype
+
+        self._xp = xp
+        self._n_pairs = n_pairs
+        self._bounds = [
+            xp.ascontiguousarray(xp.asarray(bound, dtype=dtype).reshape(-1))
+            for bound in (space.lb, space.ub)
+        ]
+        self._offspring = xp.empty(
+            (n_pairs * n_children,) + space.X.shape[1:], dtype=dtype
+        )
+
+        # The key is drawn by the first call, so it depends on `cupy.random.seed`
+        self._key = None
+        self._generation = 0
+
+        source = cuda.PHILOX_SRC + _VARIATION_SRC + _PARENTS_SRC
+        self._kernel = cuda.get_kernel(
+            xp,
+            source + select_parents + _OFFSPRING_SRC,
+            "create_offspring",
+            (f"-DREAL={cuda.real_type(dtype)}", f"-DN_CHILDREN={n_children}"),
+        )
+        self._kernel.compile()
+
+    @staticmethod
+    def supports(crossover: Any, mutation: Any) -> bool:
+        """Checks if the kernel implements a pair of operators."""
+        return (
+            type(crossover) is SBXCrossoverTensor
+            and type(mutation) is PolynomialMutationTensor
+        )
+
+    def __call__(
+        self,
+        X: Any,
+        crossover: SBXCrossoverTensor,
+        mutation: PolynomialMutationTensor,
+        mating: Any,
+        mating_size: int = 0,
+    ) -> Any:
+        """
+        Args:
+            X: Coordinate tensor of shape (N, D, K).
+            crossover: Operator that holds the parameters of the SBX.
+            mutation: Operator that holds the parameters of the polynomial mutation.
+            mating: Array of `int32` used by `select_parents`.
+            mating_size: Integer used by `select_parents`.
+        Returns:
+            Offspring tensor, which is overwritten by the next call.
+        """
+        if self._key is None:
+            self._key = cuda.random_key(self._xp)
+
+        _, n_variables, n_dimensions = X.shape
+        real = X.dtype.type
+
+        cuda.launch(
+            self._kernel,
+            self._n_pairs * ((n_variables * n_dimensions + 3) // 4),
+            self._xp.ascontiguousarray(X),
+            self._offspring,
+            mating,
+            np.int32(mating_size),
+            *self._bounds,
+            self._key,
+            np.uint32(self._generation),
+            real(crossover.eta),
+            cuda.probability(crossover.rate),
+            cuda.probability(crossover.gene_rate),
+            real(mutation.eta),
+            cuda.probability(mutation.rate),
+            np.int32(self._n_pairs),
+            np.int32(n_variables),
+            np.int32(n_dimensions),
+        )
+        self._generation += 1
+
+        return self._offspring

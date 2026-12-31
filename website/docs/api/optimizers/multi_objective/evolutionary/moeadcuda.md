@@ -7,12 +7,7 @@ description: API reference for MOEADCuda.
 
 **Module:** `opytimizer.optimizers.multi_objective.evolutionary.moead`
 
-MOEA/D with CuPy RawKernels. The mating selection, the crossover and the mutation
-run in a single kernel, which also generates its own random numbers, and the
-replacement of the neighbors runs in two others.
-
-The kernels cover the SBX, the polynomial mutation and the aggregation functions of
-the library. Any other operator or aggregation function runs as in `MOEADTensor`.
+MOEA/D with CuPy RawKernels.
 
 References:
     J. K. Salmon, M. A. Moraes, R. O. Dror and D. E. Shaw.

@@ -15,7 +15,7 @@ from opytimizer.core import Optimizer, TensorizedOptimizer
 from opytimizer.core.agent import Agent
 from opytimizer.core.function import Function
 from opytimizer.core.space import _SingleObjectiveSpace, _SingleObjectiveTensorSpace
-from opytimizer.utils import logging
+from opytimizer.utils import cuda, logging
 
 logger = logging.get_logger(__name__)
 
@@ -181,76 +181,83 @@ class PSO(Optimizer):
             agent.position += self.velocity[i]
 
 
-_VELOCITY_UPDATE_KERNEL_SRC = r"""
+_PSO_KERNELS_SRC = (
+    cuda.PHILOX_SRC
+    + r"""
+// Each thread moves 2 variables, which use the 4 random words of a Philox call
 extern "C" __global__
-void velocity_update(
-    double* __restrict__ vel,
-    const double* __restrict__ lbest,
-    const double* __restrict__ pos,
-    const double* __restrict__ gbest,
-    const double* __restrict__ r1,
-    const double* __restrict__ r2,
-    const double w,
-    const double c1,
-    const double c2,
-    const int vars_dims,
-    const int N
+void move_particles(
+    REAL* __restrict__ x,
+    REAL* __restrict__ velocity,
+    const REAL* __restrict__ local,
+    const REAL* __restrict__ best,
+    const unsigned int* __restrict__ key,
+    const unsigned int iteration,
+    const REAL w,
+    const REAL c1,
+    const REAL c2,
+    const int n_agents,
+    const int n_features
 ) {
-    int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= N) return;
+    const size_t idx = (size_t) blockIdx.x * blockDim.x + threadIdx.x;
+    const size_t n = (size_t) n_agents * n_features;
+    if (2 * idx >= n) return;
 
-    int var_idx = idx % vars_dims;
+    unsigned int r[4] = {(unsigned int) idx, (unsigned int) (idx >> 32), iteration, 0u};
+    philox(r, key[0], key[1]);
 
-    double v = w * vel[idx]
-             + c1 * r1[idx] * (lbest[idx] - pos[idx])
-             + c2 * r2[idx] * (gbest[var_idx] - pos[idx]);
-    vel[idx] = v;
+    for (int k = 0; k < 2; k++) {
+        const size_t i = 2 * idx + k;
+        if (i >= n) return;
+
+        const REAL position = x[i];
+        const REAL v = w * velocity[i]
+            + c1 * uniform<REAL>(r[2 * k]) * (local[i] - position)
+            + c2 * uniform<REAL>(r[2 * k + 1]) * (best[i % n_features] - position);
+        velocity[i] = v;
+        x[i] = position + v;
+    }
+}
+
+extern "C" __global__
+void update_local(
+    const REAL* __restrict__ x,
+    const REAL* __restrict__ fit,
+    REAL* __restrict__ local,
+    const REAL* __restrict__ local_fit,
+    REAL* __restrict__ new_local_fit,
+    const int n_agents,
+    const int n_features
+) {
+    const size_t idx = (size_t) blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= (size_t) n_agents * n_features) return;
+
+    const int agent = idx / n_features;
+    const bool improved = fit[agent] < local_fit[agent];
+
+    if (improved) local[idx] = x[idx];
+    if (idx % n_features == 0) {
+        new_local_fit[agent] = improved ? fit[agent] : local_fit[agent];
+    }
 }
 """
-
-_VELOCITY_UPDATE_KERNEL_F32_SRC = r"""
-extern "C" __global__
-void velocity_update_f32(
-    float* __restrict__ vel,
-    const float* __restrict__ lbest,
-    const float* __restrict__ pos,
-    const float* __restrict__ gbest,
-    const float* __restrict__ r1,
-    const float* __restrict__ r2,
-    const float w,
-    const float c1,
-    const float c2,
-    const int vars_dims,
-    const int N
-) {
-    int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= N) return;
-
-    int var_idx = idx % vars_dims;
-
-    float v = w * vel[idx]
-            + c1 * r1[idx] * (lbest[idx] - pos[idx])
-            + c2 * r2[idx] * (gbest[var_idx] - pos[idx]);
-    vel[idx] = v;
-}
-"""
+)
 
 
 class PSOCuda(Optimizer, TensorizedOptimizer):
-    """
-    GPU-friendly, fully tensorized implementation of PSO (single-objective).
+    """A PSOCuda class, inherited from Optimizer and TensorizedOptimizer.
 
-    All particle state -- current position, velocity, personal best
-    (local) position/fitness, and the running global best -- lives on the
-    GPU as `xp` tensors for the entire run. There is NO host `<->` device
-    synchronization inside `evaluate`/`update`; `space.agents` is read
-    exactly once, at `compile` time, to seed the initial positions. The
-    only place data is pulled back to the host is `sync`, meant
-    to be called a single time, after the optimization loop has finished.
+    PSO with CuPy RawKernels.
+
+    References:
+        J. K. Salmon, M. A. Moraes, R. O. Dror and D. E. Shaw.
+        Parallel random numbers: As easy as 1, 2, 3.
+        International Conference for High Performance Computing (2011).
+
     """
 
     def __init__(self, params: Optional[Dict[str, Any]] = None, **kwargs) -> None:
-        logger.info("Overriding class: Optimizer -> PSO.")
+        logger.info("Overriding class: Optimizer -> PSOCuda.")
         super().__init__()
 
         self.w = 0.7
@@ -266,8 +273,12 @@ class PSOCuda(Optimizer, TensorizedOptimizer):
         self.global_best_position = None  # gbest position  (n_v, n_d)
         self.global_best_fit = None  # gbest fitness  scalar tensor
 
+        self._xp = None  # concrete array module, NOT the proxy
+        self._dtype = None
+        self._key = None  # key of the random numbers, stored on the device
+        self._iteration = 0
+
         self.build(params)
-        self._vel_kernel = None
 
         logger.info("Class overrided.")
 
@@ -324,57 +335,133 @@ class PSOCuda(Optimizer, TensorizedOptimizer):
         self._velocity = velocity
 
     def compile(self, space: _SingleObjectiveTensorSpace) -> None:
-        xp = space.env.xp
-        dtype = space.env.dtype
-        n_a = space.n_agents
-        n_v = space.n_variables
-        n_d = space.n_dimensions
+        """Compiles additional information that is used by this optimizer.
 
-        self.local_position = space.X.copy()
-        self.velocity = xp.zeros((n_a, n_v, n_d), dtype=dtype)
-        self.local_fit = xp.full(n_a, xp.inf, dtype=dtype)
+        Args:
+            space: A TensorSpace object containing meta-information.
 
-        self.global_best_position = xp.zeros((n_v, n_d), dtype=dtype)
+        """
+
+        if not space.env.use_cuda:
+            raise e.ValueError("`PSOCuda` requires a space with the `cupy` backend")
+
+        xp = self._xp = space.env.xp.__wrapped__
+        dtype = self._dtype = np.dtype(space.env.dtype)
+
+        self.local_position = xp.array(space.X, dtype=dtype, order="C")
+        self.velocity = xp.zeros(space.X.shape, dtype=dtype)
+        self.local_fit = xp.full(space.n_agents, xp.inf, dtype=dtype)
+
+        self.global_best_position = xp.zeros(space.X.shape[1:], dtype=dtype)
         self.global_best_fit = xp.asarray(xp.inf, dtype=dtype)
 
-        self._lb = xp.asarray(space.lb, dtype=dtype).reshape(1, n_v, -1)
-        self._ub = xp.asarray(space.ub, dtype=dtype).reshape(1, n_v, -1)
+        # Builds the kernels. An infinite fitness is not an improvement, so only the
+        # velocities have to be restored
+        self._key = xp.zeros(2, dtype=np.uint32)
+        self._move(self.local_position.copy(), self.local_position)
+        self._update_bests(self.local_position, self.local_fit)
+        self.velocity.fill(0)
 
-        use_f64 = dtype == xp.float64 or dtype == "float64"
-        if use_f64:
-            self._vel_kernel = xp.RawKernel(
-                _VELOCITY_UPDATE_KERNEL_SRC, "velocity_update"
-            )
-        else:
-            self._vel_kernel = xp.RawKernel(
-                _VELOCITY_UPDATE_KERNEL_F32_SRC, "velocity_update_f32"
-            )
+        # A new run draws a new key, so it depends on the seed of `cupy.random`
+        self._key = None
 
-        self._vars_dims = n_v * n_d
-        self._kernel_N = n_a * self._vars_dims
-        self._block_size = 256
-        self._kernel_grid = (self._kernel_N + self._block_size - 1) // self._block_size
-        self._dtype = dtype
+    def _run(self, name: str, n_threads: int, *args) -> None:
+        """Launches a kernel.
 
-    def evaluate(self, space: _SingleObjectiveTensorSpace, function: Function) -> None:
-        xp = space.env.xp
+        Args:
+            name: Name of the kernel.
+            n_threads: Number of threads that have work to do.
+            args: Arguments of the kernel.
 
-        space.F = function(space.X, xp)
-        improved_mask = space.F < self.local_fit
+        """
 
-        xp.copyto(self.local_position, space.X, where=improved_mask[:, None, None])
-        xp.minimum(self.local_fit, space.F, out=self.local_fit)
+        options = (f"-DREAL={cuda.real_type(self._dtype)}",)
+        kernel = cuda.get_kernel(self._xp, _PSO_KERNELS_SRC, name, options)
+        cuda.launch(kernel, n_threads, *args)
 
-        best_idx = xp.argmin(self.local_fit)
-        best_fit_val = self.local_fit[best_idx]
+    def _move(self, X: Any, local_position: Any) -> None:
+        """Updates velocities and positions in place.
 
-        improved_global = best_fit_val < self.global_best_fit
-        self.global_best_position = xp.where(
-            improved_global, self.local_position[best_idx], self.global_best_position
+        Args:
+            X: Positions of the particles.
+            local_position: Personal best positions.
+
+        """
+
+        n_agents = X.shape[0]
+
+        self._run(
+            "move_particles",
+            (X.size + 1) // 2,
+            X,
+            self.velocity,
+            local_position,
+            self.global_best_position,
+            self._key,
+            np.uint32(self._iteration),
+            self._dtype.type(self.w),
+            self._dtype.type(self.c1),
+            self._dtype.type(self.c2),
+            np.int32(n_agents),
+            np.int32(X.size // n_agents),
         )
 
-        self.global_best_fit = xp.where(
-            improved_global, best_fit_val, self.global_best_fit
+    def _update_bests(self, X: Any, fit: Any) -> None:
+        """Updates the personal bests and the global best.
+
+        Args:
+            X: Positions of the particles.
+            fit: Fitness of the particles.
+
+        """
+
+        xp = self._xp
+        n_agents = X.shape[0]
+        local_fit = xp.empty_like(self.local_fit)
+
+        self._run(
+            "update_local",
+            X.size,
+            X,
+            fit,
+            self.local_position,
+            self.local_fit,
+            local_fit,
+            np.int32(n_agents),
+            np.int32(X.size // n_agents),
+        )
+        self.local_fit = local_fit
+
+        self.global_best_position, self.global_best_fit = cuda.update_best(
+            xp,
+            self.local_position,
+            self.local_fit,
+            self.global_best_position,
+            self.global_best_fit,
+        )
+
+    def evaluate(self, space: _SingleObjectiveTensorSpace, function: Function) -> None:
+        """Evaluates the search space according to the objective function.
+
+        Args:
+            space: A TensorSpace object that will be evaluated.
+            function: A Function object that will be used as the objective function.
+
+        """
+
+        xp = self._xp
+
+        space.F = function(space.X, xp)
+        if space.F.shape != space.X.shape[:1]:
+            raise e.SizeError(
+                f"`function` should return an array of shape {space.X.shape[:1]}, "
+                f"but returned {space.F.shape}. The population has shape "
+                f"{space.X.shape}, so its reductions should use `axis=(1, 2)`"
+            )
+
+        self._update_bests(
+            xp.ascontiguousarray(space.X, dtype=self._dtype),
+            xp.ascontiguousarray(space.F, dtype=self._dtype),
         )
 
         space.best_agent.position = self.global_best_position.reshape(
@@ -384,37 +471,20 @@ class PSOCuda(Optimizer, TensorizedOptimizer):
         space.best_agent.ts = int(time.time())
 
     def update(self, space: _SingleObjectiveTensorSpace) -> None:
-        xp = space.env.xp
-        dtype = self._dtype
+        """Wraps Particle Swarm Optimization over all agents and variables.
 
-        # one coefficient per agent and variable: r[0] -> r1, r[1] -> r2
-        r = xp.random.random_sample(
-            (2, self._kernel_N), dtype=(dtype if (dtype == "float64") else xp.float32)
-        )
-        r1_buf, r2_buf = r[0], r[1]
-        gbest_flat = self.global_best_position.ravel()
+        Args:
+            space: Space containing agents and update-related information.
 
-        scalar_type = np.dtype(dtype).type
+        """
 
-        self._vel_kernel(
-            (self._kernel_grid,),
-            (self._block_size,),
-            (
-                self.velocity,
-                self.local_position,
-                space.X,
-                gbest_flat,
-                r1_buf,
-                r2_buf,
-                scalar_type(self.w),
-                scalar_type(self.c1),
-                scalar_type(self.c2),
-                np.int32(self._vars_dims),
-                np.int32(self._kernel_N),
-            ),
-        )
+        if self._key is None:
+            self._key = cuda.random_key(self._xp)
+            self._iteration = 0
 
-        space.X += self.velocity
+        space.X = self._xp.ascontiguousarray(space.X, dtype=self._dtype)
+        self._move(space.X, self.local_position)
+        self._iteration += 1
 
 
 @functools.lru_cache(maxsize=None)

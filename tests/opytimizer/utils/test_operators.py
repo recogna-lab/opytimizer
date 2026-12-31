@@ -4,9 +4,12 @@ import pytest
 import opytimizer.utils.exception as e
 from opytimizer.core import Environment
 from opytimizer.core.agent import Agent
+from opytimizer.spaces import HyperComplexSpace
 from opytimizer.utils.operators import (
     ArithmeticCrossover,
+    ArithmeticCrossoverTensor,
     BitFlipMutation,
+    CudaVariation,
     GaussianMutation,
     OnePointCrossover,
     PolynomialMutation,
@@ -269,3 +272,115 @@ def test_sbx_crossover_tensor_single_child():
         assert np.mean(child <= threshold) == pytest.approx(
             np.mean(pair <= threshold), abs=0.02
         )
+
+
+# Pair i is made of the agents listed in row i of `mating`
+_LISTED_PARENTS = """
+__device__ inline void select_parents(
+    int pair, const unsigned int words[4], const int* mating, int mating_size,
+    int* first, int* second
+) {
+    *first = mating[pair * mating_size];
+    *second = mating[pair * mating_size + 1];
+}
+"""
+
+_RANDOM_PARENTS = """
+__device__ inline void select_parents(
+    int pair, const unsigned int words[4], const int* mating, int mating_size,
+    int* first, int* second
+) {
+    distinct_pair(words, mating_size, first, second);
+}
+"""
+
+
+def _cuda_space(cp, n_agents, dtype="float32"):
+    env = Environment("cupy", dtype)
+    space = HyperComplexSpace(
+        n_agents=n_agents,
+        n_variables=5,
+        n_dimensions=4,
+        n_objectives=2,
+        env=env,
+        tensorized=True,
+    )
+    space.X[...] = cp.random.random(space.X.shape)
+    return space
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+@pytest.mark.parametrize("n_children", [1, 2])
+def test_cuda_variation_parents(n_children, dtype):
+    cp = _cupy_or_skip()
+    space = _cuda_space(cp, 30, dtype)
+    mating = np.random.randint(0, 30, (12, 2)).astype(np.int32)
+
+    # Without crossover and mutation, the children are copies of their parents
+    variation = CudaVariation(space, 12, n_children, _LISTED_PARENTS)
+    offspring = variation(
+        space.X,
+        SBXCrossoverTensor(space.env, rate=0.0),
+        PolynomialMutationTensor(space.env, rate=0.0),
+        cp.asarray(mating),
+        2,
+    )
+
+    assert offspring.dtype == dtype
+    expected = space.X.get()[mating.T[:n_children].ravel()]
+    np.testing.assert_array_equal(offspring.get(), expected)
+
+
+def test_cuda_variation_random_parents():
+    cp = _cupy_or_skip()
+    space = _cuda_space(cp, 6)
+    X = space.X.get()
+    operators = (
+        SBXCrossoverTensor(space.env, rate=0.0),
+        PolynomialMutationTensor(space.env, rate=0.0),
+    )
+
+    def parents(n):
+        variation = CudaVariation(space, 5000, 2, _RANDOM_PARENTS)
+        children = variation(space.X, *operators, cp.zeros(1, np.int32), n).get()
+        copied = (children[:, None] == X).all(axis=(2, 3))
+        return copied.argmax(axis=1).reshape(2, -1)
+
+    # Every ordered pair of different agents is equally likely
+    first, second = parents(6)
+    assert np.all(first != second)
+    counts = np.bincount(6 * first + second, minlength=36)
+    np.testing.assert_allclose(counts[counts > 0], 5000 / 30, rtol=0.35)
+    assert np.count_nonzero(counts) == 30
+
+    # A single candidate mates with itself
+    assert np.all(parents(1) == 0)
+
+
+def test_cuda_variation_random_numbers():
+    cp = _cupy_or_skip()
+    space = _cuda_space(cp, 30)
+    operators = SBXCrossoverTensor(space.env), PolynomialMutationTensor(space.env)
+
+    def run(seed):
+        cp.random.seed(seed)
+        variation = CudaVariation(space, 15, 2, _RANDOM_PARENTS)
+        mating = cp.zeros(1, np.int32)
+        return [variation(space.X, *operators, mating, 30).get() for _ in range(2)]
+
+    first, second = run(0)
+    np.testing.assert_array_equal([first, second], run(0))
+    assert np.any(first != second)
+    assert np.any(first != run(1)[0])
+
+
+def test_cuda_variation_supports():
+    env = Environment("numpy", "float64")
+    sbx, mutation = SBXCrossoverTensor(env), PolynomialMutationTensor(env)
+
+    class CustomMutation(PolynomialMutationTensor):
+        pass
+
+    assert CudaVariation.supports(sbx, mutation)
+    assert not CudaVariation.supports(ArithmeticCrossoverTensor(env), mutation)
+    assert not CudaVariation.supports(sbx, CustomMutation(env))

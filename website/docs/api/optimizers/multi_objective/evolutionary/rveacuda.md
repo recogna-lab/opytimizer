@@ -7,10 +7,12 @@ description: API reference for RVEACuda.
 
 **Module:** `opytimizer.optimizers.multi_objective.evolutionary.rvea`
 
-GPU-friendly, fully tensorized implementation of RVEA.
+RVEA with CuPy RawKernels.
 
-Identical to `RVEATensor` except for the grouped-argmin step, which can run
-as a single hand-written CUDA kernel.
+References:
+    J. K. Salmon, M. A. Moraes, R. O. Dror and D. E. Shaw.
+    Parallel random numbers: As easy as 1, 2, 3.
+    International Conference for High Performance Computing (2011).
 
 ## Constructor
 

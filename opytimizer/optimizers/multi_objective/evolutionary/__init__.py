@@ -12,7 +12,11 @@ from opytimizer.optimizers.multi_objective.evolutionary.moead import (
     MOEADCuda,
     MOEADTensor,
 )
-from opytimizer.optimizers.multi_objective.evolutionary.nsga2 import NSGA2, NSGA2Tensor
+from opytimizer.optimizers.multi_objective.evolutionary.nsga2 import (
+    NSGA2,
+    NSGA2Cuda,
+    NSGA2Tensor,
+)
 from opytimizer.optimizers.multi_objective.evolutionary.nsga3 import NSGA3
 from opytimizer.optimizers.multi_objective.evolutionary.rvea import (
     RVEA,

@@ -2,7 +2,6 @@
 """
 
 import copy
-import functools
 import time
 from typing import Any, Dict, Optional, Tuple
 
@@ -15,7 +14,7 @@ from opytimizer.core import Optimizer, TensorizedOptimizer
 from opytimizer.core.agent import Agent
 from opytimizer.core.function import Function
 from opytimizer.core.space import _SingleObjectiveSpace, _SingleObjectiveTensorSpace
-from opytimizer.utils import logging
+from opytimizer.utils import cuda, logging
 
 logger = logging.get_logger(__name__)
 
@@ -351,23 +350,9 @@ class DETensor(DE, TensorizedOptimizer):
         self._population, space.X = space.X, self._trials
 
 
-_DE_KERNELS_SRC = r"""
-// Philox4x32-10 (Salmon et al., 2011): 4 random words for every counter and key
-__device__ inline void philox(unsigned int c[4], unsigned int k0, unsigned int k1) {
-    for (int i = 0; i < 10; i++) {
-        const unsigned int hi0 = __umulhi(0xD2511F53u, c[0]);
-        const unsigned int lo0 = 0xD2511F53u * c[0];
-        const unsigned int hi1 = __umulhi(0xCD9E8D57u, c[2]);
-        const unsigned int lo1 = 0xCD9E8D57u * c[2];
-        c[0] = hi1 ^ c[1] ^ k0;
-        c[1] = lo1;
-        c[2] = hi0 ^ c[3] ^ k1;
-        c[3] = lo0;
-        k0 += 0x9E3779B9u;
-        k1 += 0xBB67AE85u;
-    }
-}
-
+_DE_KERNELS_SRC = (
+    cuda.PHILOX_SRC
+    + r"""
 // Each thread creates up to 4 variables of a trial, one for each random word
 extern "C" __global__
 void create_trials(
@@ -463,15 +448,7 @@ void copy_best(
     if (idx == 0) best_fit[0] = fit[best[0]];
 }
 """
-
-_BLOCK_SIZE = 256
-
-
-@functools.lru_cache(maxsize=None)
-def _get_de_kernel(xp: Any, name: str, real: str) -> Any:
-    """Returns (and memoizes, per array module) a CUDA kernel of `DECuda`."""
-
-    return xp.RawKernel(_DE_KERNELS_SRC, name, options=(f"-DREAL={real}",))
+)
 
 
 class DECuda(DETensor):
@@ -515,9 +492,7 @@ class DECuda(DETensor):
 
         super().compile(space)
 
-        if self._dtype not in (np.float32, np.float64):
-            raise e.TypeError("`dtype` should be `float32` or `float64`")
-        self._real = "float" if self._dtype == np.float32 else "double"
+        self._real = cuda.real_type(self._dtype)
 
         # Builds the kernels
         self._key = self._xp.zeros(2, dtype=np.uint32)
@@ -536,9 +511,10 @@ class DECuda(DETensor):
 
         """
 
-        n_blocks = (n_threads + _BLOCK_SIZE - 1) // _BLOCK_SIZE
-        kernel = _get_de_kernel(self._xp, name, self._real)
-        kernel((n_blocks,), (_BLOCK_SIZE,), args)
+        kernel = cuda.get_kernel(
+            self._xp, _DE_KERNELS_SRC, name, (f"-DREAL={self._real}",)
+        )
+        cuda.launch(kernel, n_threads, *args)
 
     def _create_trials(self, space: _SingleObjectiveTensorSpace) -> None:
         """Writes the trials of the whole population to `_trials` (eq. 4).
@@ -551,7 +527,7 @@ class DECuda(DETensor):
         n_agents, n_variables, n_dimensions = space.X.shape
 
         if self._key is None:
-            self._key = self._xp.random.randint(0, 2**32, size=2, dtype=np.uint32)
+            self._key = cuda.random_key(self._xp)
             self._generation = 0
 
         self._run(
@@ -562,7 +538,7 @@ class DECuda(DETensor):
             self._key,
             np.uint32(self._generation),
             self._dtype.type(self.F),
-            np.uint64(round(self.CR * 2**32)),
+            cuda.probability(self.CR),
             np.int32(n_agents),
             np.int32(n_variables),
             np.int32(n_dimensions),

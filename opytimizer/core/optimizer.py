@@ -288,6 +288,22 @@ class TensorizedOptimizer:
 
 
 class TensorizedMultiObjectiveOptimizer:
+    def _compute_fit(
+        self, space: _MultiObjectiveTensorSpace, function: Function, X: Any
+    ) -> Any:
+        """Evaluates the solutions `X` in the precision of the space."""
+        xp = space.env.xp.__wrapped__
+        fit = xp.asarray(function(X, xp=xp), dtype=space.env.dtype)
+
+        expected_shape = (X.shape[0], space.n_objectives)
+        if fit.shape != expected_shape:
+            raise e.SizeError(
+                f"The objective function should return the shape {expected_shape} "
+                f"(n_agents, n_objectives), but it returned {fit.shape}"
+            )
+
+        return fit
+
     def sync(self, space: _MultiObjectiveTensorSpace):
         """
         Converts tensorized population to Opytimizer's default structure.

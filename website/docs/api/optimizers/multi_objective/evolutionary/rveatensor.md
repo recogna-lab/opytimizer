@@ -9,12 +9,6 @@ description: API reference for RVEATensor.
 
 Backend-agnostic (NumPy/CuPy) tensorized implementation of RVEA.
 
-It follows the same algorithm as `RVEA`: only the K survivors of the last
-selection (one per non-empty subpopulation) take part in mating, translation
-and adaptation. Since tensors have a fixed shape, the population arrays keep
-N rows: the first K hold the survivors and the remaining ones repeat them,
-without any device -> host synchronization.
-
 ## Constructor
 
 ```python

@@ -7,15 +7,19 @@ description: API reference for PSOCuda.
 
 **Module:** `opytimizer.optimizers.single_objective.swarm.pso`
 
-GPU-friendly, fully tensorized implementation of PSO (single-objective).
+A PSOCuda class, inherited from Optimizer and TensorizedOptimizer.
 
-All particle state -- current position, velocity, personal best
-(local) position/fitness, and the running global best -- lives on the
-GPU as `xp` tensors for the entire run. There is NO host `<->` device
-synchronization inside `evaluate`/`update`; `space.agents` is read
-exactly once, at `compile` time, to seed the initial positions. The
-only place data is pulled back to the host is `sync`, meant
-to be called a single time, after the optimization loop has finished.
+PSO with CuPy RawKernels. The velocities and the positions are updated by a single
+kernel, which also generates its own random numbers, so no random array is stored
+or read. A second one updates the personal bests, and a third one the global best.
+
+Nothing is copied to the host during the optimization, and `cupy.random.seed`
+makes the runs reproducible.
+
+References:
+    J. K. Salmon, M. A. Moraes, R. O. Dror and D. E. Shaw.
+    Parallel random numbers: As easy as 1, 2, 3.
+    International Conference for High Performance Computing (2011).
 
 ## Constructor
 
@@ -40,9 +44,6 @@ compile(self, space: opytimizer.core.space._SingleObjectiveTensorSpace) -> None
 
 Compiles additional information that is used by this optimizer.
 
-This method is called before the optimization procedure and makes sure
-that the additional variable is available as a property.
-
 ### Parameters
 
 | Parameter | Type | Default | Description |
@@ -57,12 +58,6 @@ evaluate(self, space: opytimizer.core.space._SingleObjectiveTensorSpace, functio
 
 Evaluates the search space according to the objective function.
 
-If you need a specific evaluate method, please re-implement
-it on child's class.
-
-Also, note that function only accept arguments that are
-found on Opytimizer class.
-
 ### Parameters
 
 | Parameter | Type | Default | Description |
@@ -76,10 +71,7 @@ found on Opytimizer class.
 update(self, space: opytimizer.core.space._SingleObjectiveTensorSpace) -> None
 ```
 
-Updates the agents' position array.
-
-As each child has a different procedure of update, you will need
-to implement it directly on its class.
+Wraps Particle Swarm Optimization over all agents and variables.
 
 ### Parameters
 

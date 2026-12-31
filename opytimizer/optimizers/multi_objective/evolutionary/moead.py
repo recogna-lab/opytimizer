@@ -24,6 +24,7 @@ from opytimizer.math.aggregation import (
 )
 from opytimizer.utils import cuda, logging
 from opytimizer.utils.operators import (
+    CudaVariation,
     PolynomialMutation,
     PolynomialMutationTensor,
     SBXCrossover,
@@ -35,68 +36,19 @@ logger = logging.get_logger(__name__)
 # Aggregation functions that are available inside the CUDA kernels
 _CUDA_AGGREGATIONS = {WeightedSum: 0, Tchebycheff: 1, ModifiedTchebycheff: 2, PBI: 3}
 
-_MOEAD_KERNELS_SRC = cuda.PHILOX_SRC + cuda.VARIATION_SRC + r"""
-#define GENES 4
-
-__device__ inline REAL uniform(unsigned int word) {
-    return sizeof(REAL) == 8
-        ? (REAL) (word * 2.3283064365386963e-10)
-        : (REAL) (word >> 8) * (REAL) 5.9604644775390625e-8;
-}
-
-__device__ inline unsigned int below(unsigned int word, unsigned int n) {
-    return __umulhi(word, n);
-}
-
-// Mating selection, SBX with a single child and polynomial mutation. Each thread
-// creates GENES consecutive genes of an offspring.
-extern "C" __global__ void create_offspring(
-    const REAL* __restrict__ X, REAL* __restrict__ O, const int* __restrict__ T,
-    const REAL* __restrict__ lb, const REAL* __restrict__ ub,
-    const unsigned int* __restrict__ key, unsigned int generation,
-    REAL sbx_eta, unsigned long long sbx_rate, unsigned long long gene_rate,
-    REAL mutation_eta, unsigned long long mutation_rate,
-    int n_offspring, int n_neighbors, int n_variables, int n_dimensions
+# The parents are two different neighbors of the subproblem
+_MATING_SRC = r"""
+__device__ inline void select_parents(
+    int pair, const unsigned int words[4], const int* neighbors, int n_neighbors,
+    int* first, int* second
 ) {
-    const int size = n_variables * n_dimensions;
-    const int n_groups = (size + GENES - 1) / GENES;
-    const long long tid = (long long) blockIdx.x * blockDim.x + threadIdx.x;
-    if (tid >= (long long) n_offspring * n_groups) return;
-    const int i = (int) (tid / n_groups);
-    const int start = (int) (tid % n_groups) * GENES;
-
-    // Two different neighbors, shared by all genes of the offspring
-    unsigned int c[4] = {(unsigned int) i, 0u, generation, 1u};
-    philox(c, key[0], key[1]);
-    const int first = below(c[0], n_neighbors);
-    const int second = n_neighbors > 1
-        ? (first + 1 + below(c[1], n_neighbors - 1)) % n_neighbors : first;
-    const REAL* x1 = X + (long long) T[(long long) i * n_neighbors + first] * size;
-    const REAL* x2 = X + (long long) T[(long long) i * n_neighbors + second] * size;
-    const bool crossover = c[2] < sbx_rate;
-    REAL* child = O + (long long) i * size;
-
-    for (int g = start; g < start + GENES && g < size; g++) {
-        unsigned int w[4] = {(unsigned int) i, (unsigned int) g, generation, 0u};
-        philox(w, key[0], key[1]);
-
-        const int v = g / n_dimensions;
-        const REAL low = lb[v], high = ub[v], a = x1[g], b = x2[g];
-        REAL x = a;
-        if (low != high) {
-            if (crossover && w[0] < gene_rate && fabs(a - b) > (REAL) 1e-14)
-                x = sbx_child<REAL>(
-                    a, b, low, high, sbx_eta, uniform(w[1]), w[0] < gene_rate / 2
-                );
-            if (w[2] < mutation_rate)
-                x = polynomial_mutation<REAL>(
-                    x, low, high, mutation_eta, uniform(w[3])
-                );
-        }
-        child[g] = x;
-    }
+    distinct_pair(words, n_neighbors, first, second);
+    *first = neighbors[(long long) pair * n_neighbors + *first];
+    *second = neighbors[(long long) pair * n_neighbors + *second];
 }
+"""
 
+_MOEAD_KERNELS_SRC = r"""
 __device__ inline REAL aggregate(
     const REAL* f, const REAL* w, const REAL* z, int n_objectives, REAL theta
 ) {
@@ -494,7 +446,7 @@ class MOEADTensor(MultiObjectiveOptimizer, TensorizedMultiObjectiveOptimizer):
         self.crossover_operator.env = space.env
         self.mutation_operator.env = space.env
 
-        # A single child is used per subproblem. 
+        # A single child is used per subproblem.
         if isinstance(self.crossover_operator, SBXCrossoverTensor):
             self.crossover_operator = copy.copy(self.crossover_operator)
             self.crossover_operator.n_offspring = 1
@@ -504,7 +456,7 @@ class MOEADTensor(MultiObjectiveOptimizer, TensorizedMultiObjectiveOptimizer):
         self.weight_vectors = self.weight_vectors.astype(dtype)
         self.z = xp.full(space.n_objectives, xp.inf, dtype=dtype)
 
-        #Run constants of the replacement step
+        # Run constants of the replacement step
         n_agents = space.n_agents
         n_neighbors = self.T.shape[1]
         self._T_mod = self.T % n_agents
@@ -542,21 +494,6 @@ class MOEADTensor(MultiObjectiveOptimizer, TensorizedMultiObjectiveOptimizer):
             neighbors.append(order[:, : self.neighborhood_size].copy())
 
         self.T = xp.concatenate(neighbors)
-
-    def _compute_fit(
-        self, space: _MultiObjectiveTensorSpace, function: Function, X: Any
-    ) -> Any:
-        """Evaluates the solutions `X` in the precision of the space."""
-        fit = self._xp.asarray(function(X, xp=self._xp), dtype=space.env.dtype)
-
-        expected_shape = (X.shape[0], space.n_objectives)
-        if fit.shape != expected_shape:
-            raise e.SizeError(
-                f"The objective function should return the shape {expected_shape} "
-                f"(n_agents, n_objectives), but it returned {fit.shape}"
-            )
-
-        return fit
 
     def evaluate(self, space: _MultiObjectiveTensorSpace, function: Function) -> None:
         xp = self._xp
@@ -694,10 +631,7 @@ class MOEADCuda(MOEADTensor):
 
         # Populated in `compile`
         self._real = None  # C type of the population
-        self._key = None  # key of the random numbers, stored on the device
-        self._generation = 0
-        self._bounds = None  # (n_variables,) lower and upper bounds
-        self._offspring = None  # buffer of the offspring
+        self._variation = None  # kernel that creates the offspring
         self._neighbors = None  # `_T_mod`, as int32
         self._offsets = None  # (n_targets + 1,) first challenger of each target
         self._challengers = None  # (n_subproblems * T,) offspring index
@@ -711,16 +645,9 @@ class MOEADCuda(MOEADTensor):
         super().compile(space, **kwargs)
 
         xp = self._xp
-        dtype = space.X.dtype
         n_targets = self._W_targets.shape[0]
 
-        self._bounds = tuple(
-            xp.ascontiguousarray(xp.asarray(bound, dtype=dtype).reshape(-1))
-            for bound in (space.lb, space.ub)
-        )
-        self._offspring = xp.empty(
-            (self.n_subproblems,) + space.X.shape[1:], dtype=dtype
-        )
+        self._variation = CudaVariation(space, self.n_subproblems, 1, _MATING_SRC)
         self._neighbors = xp.ascontiguousarray(self._T_mod.astype(np.int32))
 
         self._challengers = self._src[self._pairs[self._is_pair]].astype(np.int32)
@@ -728,54 +655,14 @@ class MOEADCuda(MOEADTensor):
         self._offsets[1:] = xp.cumsum(xp.sum(self._is_pair, axis=1))
 
         # Builds the kernels, which have no work to do
-        self._key = xp.zeros(2, dtype=np.uint32)
-        if self._has_cuda_variation():
-            self._launch_variation(space, 0)
         winners = xp.empty(n_targets, dtype=np.int32)
         if type(self.decomposition_method) in _CUDA_AGGREGATIONS:
             self._launch_selection(space.F, space.F, winners, 0)
         self._launch_copy(space.X, space.X, winners, 0)
 
-        # The key is drawn by the first update, so it depends on `cupy.random.seed`
-        self._key = None
-        self._generation = 0
-
     def _get_kernel(self, name: str, *options: str) -> Any:
         options = (f"-DREAL={self._real}", *(options or ("-DAGGREGATION=0",)))
         return cuda.get_kernel(self._xp, _MOEAD_KERNELS_SRC, name, options)
-
-    def _has_cuda_variation(self) -> bool:
-        return (
-            type(self.crossover_operator) is SBXCrossoverTensor
-            and type(self.mutation_operator) is PolynomialMutationTensor
-        )
-
-    def _launch_variation(
-        self, space: _MultiObjectiveTensorSpace, n_offspring: int
-    ) -> None:
-        _, n_variables, n_dimensions = space.X.shape
-        real = space.X.dtype.type
-        crossover, mutation = self.crossover_operator, self.mutation_operator
-
-        cuda.launch(
-            self._get_kernel("create_offspring"),
-            max(1, n_offspring * ((n_variables * n_dimensions + 3) // 4)),
-            self._xp.ascontiguousarray(space.X),
-            self._offspring,
-            self._neighbors,
-            *self._bounds,
-            self._key,
-            np.uint32(self._generation),
-            real(crossover.eta),
-            cuda.probability(crossover.rate),
-            cuda.probability(crossover.gene_rate),
-            real(mutation.eta),
-            cuda.probability(mutation.rate),
-            np.int32(n_offspring),
-            np.int32(self._neighbors.shape[1]),
-            np.int32(n_variables),
-            np.int32(n_dimensions),
-        )
 
     def _launch_selection(self, F: Any, F_new: Any, winners: Any, n: int) -> None:
         method = self.decomposition_method
@@ -811,15 +698,13 @@ class MOEADCuda(MOEADTensor):
 
     def _create_offspring(self, space: _MultiObjectiveTensorSpace) -> Any:
         """Creates one offspring per subproblem."""
-        if not self._has_cuda_variation():
+        operators = self.crossover_operator, self.mutation_operator
+        if not self._variation.supports(*operators):
             return super()._create_offspring(space)
 
-        if self._key is None:
-            self._key = cuda.random_key(self._xp)
-        self._launch_variation(space, self.n_subproblems)
-        self._generation += 1
-
-        return self._offspring
+        return self._variation(
+            space.X, *operators, self._neighbors, self._neighbors.shape[1]
+        )
 
     def _replace(
         self, space: _MultiObjectiveTensorSpace, X_new: Any, F_new: Any

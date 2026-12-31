@@ -13,6 +13,8 @@ Z. Liang, H. Li, N. Yu, K. Sun, and R. Cheng, "Bridging Evolutionary
 Multiobjective Optimization and GPU Acceleration via Tensorization,"
 IEEE Trans. Evol. Comput., vol. 30, no. 1, pp. 420-434, Feb. 2026.
 
+The non-dominated sorting stops as soon as the ranked fronts hold enough survivors.
+
 ## Constructor
 
 ```python
@@ -35,10 +37,7 @@ NSGA2Tensor(params: 'dict' = None, crossover_operator=None, mutation_operator=No
 compile(self, space: '_MultiObjectiveTensorSpace') -> 'None'
 ```
 
-Allocates the population buffers and binds the optimizer to the backend.
-
-`P_tensor` / `F_tensor` hold `2 * n_agents` rows: the current population in
-the first half and the offspring of the generation in the second one.
+Binds the optimizer to the backend of the space.
 
 ### Parameters
 
@@ -49,7 +48,7 @@ the first half and the offspring of the generation in the second one.
 ### `evaluate`
 
 ```python
-evaluate(self, space: '_MultiObjectiveTensorSpace', function) -> 'None'
+evaluate(self, space: '_MultiObjectiveTensorSpace', function: 'Function') -> 'None'
 ```
 
 Evaluates the initial population and computes its ranks and crowding.
@@ -62,12 +61,12 @@ with a no-op after its first call.
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
 | `space` | `_MultiObjectiveTensorSpace` |  | A tensorized MultiObjectiveSpace object. |
-| `function` |  |  | A Function object that will be used as the objective function. |
+| `function` | `Function` |  | A Function object that will be used as the objective function. |
 
 ### `update`
 
 ```python
-update(self, space: '_MultiObjectiveTensorSpace', function) -> 'None'
+update(self, space: '_MultiObjectiveTensorSpace', function: 'Function') -> 'None'
 ```
 
 Performs one generation: creates, evaluates and selects the offspring.
@@ -77,4 +76,4 @@ Performs one generation: creates, evaluates and selects the offspring.
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
 | `space` | `_MultiObjectiveTensorSpace` |  | A tensorized MultiObjectiveSpace object. |
-| `function` |  |  | A Function object that will be used as the objective function. |
+| `function` | `Function` |  | A Function object that will be used as the objective function. |

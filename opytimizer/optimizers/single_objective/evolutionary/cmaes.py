@@ -12,7 +12,7 @@ import opytimizer.utils.exception as e
 from opytimizer.core import Optimizer, TensorizedOptimizer
 from opytimizer.core.function import Function
 from opytimizer.core.space import _SingleObjectiveSpace, _SingleObjectiveTensorSpace
-from opytimizer.utils import logging
+from opytimizer.utils import cuda, logging
 
 logger = logging.get_logger(__name__)
 
@@ -284,7 +284,7 @@ class CMAESTensor(Optimizer, TensorizedOptimizer):
         weights = xp.log((self.pop_size + 1) / 2) - xp.log(
             xp.arange(1, self.mu + 1, dtype=self.dtype)
         )
-        self.weights = weights / xp.sum(weights)
+        self.weights = (weights / xp.sum(weights)).astype(self.dtype)
         self.mu_eff = float(xp.sum(self.weights) ** 2 / xp.sum(self.weights**2))
 
         self.chi_n = math.sqrt(self.dim) * (
@@ -469,68 +469,195 @@ class CMAESTensor(Optimizer, TensorizedOptimizer):
         space.X = new_X.reshape(space.X.shape)
 
 
-_CMAES_GENERATE_KERNEL_F64 = r"""
+_CMAES_KERNELS_SRC = (
+    cuda.PHILOX_SRC
+    + r"""
+#define TWO_PI 6.283185307179586
 extern "C" __global__
-void generate_population_f64(
-    double* __restrict__ X,
-    const double* __restrict__ randn_buf,
-    const double* __restrict__ mean,
-    const double* __restrict__ transform,
-    const double* __restrict__ sigma,
-    const int dim,
-    const int total_elements
+void select_steps(
+    const REAL* __restrict__ x,
+    const long long* __restrict__ order,
+    const REAL* __restrict__ mean,
+    const REAL* __restrict__ sigma,
+    const REAL* __restrict__ sqrt_weights,
+    REAL* __restrict__ steps,
+    const int mu,
+    const int dim
 ) {
-    int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= total_elements) return;
+    const size_t idx = (size_t) blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= (size_t) mu * dim) return;
 
-    int agent = idx / dim;
-    int var = idx % dim;
+    const int rank = idx / dim;
+    const int j = idx % dim;
 
-    double val = 0.0;
-    for (int k = 0; k < dim; k++) {
-        val += randn_buf[agent * dim + k] * transform[k * dim + var];
+    const REAL step = x[(size_t) order[rank] * dim + j] - mean[j];
+    steps[idx] = sqrt_weights[rank] * step / sigma[0];
+}
+
+// Mean, evolution paths and step size.
+extern "C" __global__
+void update_paths(
+    const REAL* __restrict__ step,  // weighted mean of the steps
+    const REAL* __restrict__ white_step,  // the same one, without the covariance
+    REAL* __restrict__ mean,
+    REAL* __restrict__ p_sigma,
+    REAL* __restrict__ p_c,
+    REAL* __restrict__ rank_one, // last row of the rank-mu update
+    const REAL* __restrict__ sigma,
+    REAL* __restrict__ new_sigma,
+    REAL* __restrict__ decay, // factor of the current covariance
+    const double c_sigma,
+    const double sqrt_cs,
+    const double c_c,
+    const double sqrt_cc,
+    const double c_1,
+    const double c_mu,
+    const double h_limit,
+    const double chi_n,
+    const double sigma_rate,
+    const double rank_one_scale,
+    const int dim
+) {
+    __shared__ double sums[BLOCK];
+    const int t = threadIdx.x;
+
+    double sum = 0.0;
+    for (int i = t; i < dim; i += BLOCK) {
+        const REAL p = (REAL) (1.0 - c_sigma) * p_sigma[i]
+            + (REAL) sqrt_cs * white_step[i];
+        p_sigma[i] = p;
+        sum += (double) p * p;
     }
-    X[idx] = mean[var] + sigma[0] * val;
+    sums[t] = sum;
+    for (int half = BLOCK / 2; half > 0; half /= 2) {
+        __syncthreads();
+        if (t < half) sums[t] += sums[t + half];
+    }
+    __syncthreads();
+
+    const double norm = sqrt(sums[0]);
+    const double h = norm < h_limit ? 1.0 : 0.0;
+
+    for (int i = t; i < dim; i += BLOCK) {
+        const REAL p = (REAL) (1.0 - c_c) * p_c[i] + (REAL) (h * sqrt_cc) * step[i];
+        p_c[i] = p;
+        rank_one[i] = (REAL) rank_one_scale * p;
+        mean[i] += sigma[0] * step[i];
+    }
+
+    if (t == 0) {
+        const double rate = min(sigma_rate * (norm / chi_n - 1.0), 1.0);
+        new_sigma[0] = (REAL) (sigma[0] * exp(rate));
+        decay[0] = (REAL) (1.0 - c_1 - c_mu + c_1 * (1.0 - h) * c_c * (2.0 - c_c));
+    }
+}
+
+// A covariance that is not numerically positive definite has no Cholesky factor.
+// The diagonal of the covariance is then increased, so the next
+// decomposition succeeds, and `valid` tells `copy_factor` to keep the previous factor
+extern "C" __global__
+void check_factor(
+    const REAL* __restrict__ factor,
+    REAL* __restrict__ C,
+    int* __restrict__ valid,
+    const REAL jitter,
+    const int dim
+) {
+    __shared__ int invalid[1];
+    __shared__ REAL largest[BLOCK];
+    const int t = threadIdx.x;
+    const size_t stride = (size_t) dim + 1;
+
+    if (t == 0) invalid[0] = 0;
+    __syncthreads();
+
+    REAL value = 0;
+    for (int i = t; i < dim; i += BLOCK) {
+        if (!(factor[i * stride] > 0)) invalid[0] = 1;
+        value = max(value, C[i * stride]);
+    }
+    largest[t] = value;
+    for (int half = BLOCK / 2; half > 0; half /= 2) {
+        __syncthreads();
+        if (t < half) largest[t] = max(largest[t], largest[t + half]);
+    }
+    __syncthreads();
+
+    if (invalid[0]) {
+        for (int i = t; i < dim; i += BLOCK) C[i * stride] += jitter * largest[0];
+    }
+    if (t == 0) valid[0] = !invalid[0];
+}
+
+extern "C" __global__
+void copy_factor(
+    const REAL* __restrict__ factor,
+    const int* __restrict__ valid,
+    REAL* __restrict__ current,
+    const int dim
+) {
+    const size_t idx = (size_t) blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= (size_t) dim * dim || !valid[0]) return;
+
+    current[idx] = factor[idx];
+}
+
+// Standard normal numbers (Box-Muller), and the mean, which the covariance is then
+// added to. Each thread creates 2 variables
+extern "C" __global__
+void draw_normals(
+    REAL* __restrict__ z,
+    REAL* __restrict__ x,
+    const REAL* __restrict__ mean,
+    const unsigned int* __restrict__ key,
+    const unsigned int iteration,
+    const int n_agents,
+    const int dim
+) {
+    const size_t idx = (size_t) blockIdx.x * blockDim.x + threadIdx.x;
+    const size_t n = (size_t) n_agents * dim;
+    if (2 * idx >= n) return;
+
+    unsigned int r[4] = {(unsigned int) idx, (unsigned int) (idx >> 32), iteration, 0u};
+    philox(r, key[0], key[1]);
+
+    // Uniform number in (0, 1), whose 64 bits also reach the tails
+    const double scale = 2.3283064365386963e-10;
+    const double u = (r[0] + (r[1] + 0.5) * scale) * scale;
+    const REAL radius = sqrt((REAL) -2 * (REAL) log((REAL) u));
+    const REAL angle = (REAL) TWO_PI * uniform<REAL>(r[2]);
+
+    z[2 * idx] = radius * cos(angle);
+    x[2 * idx] = mean[2 * idx % dim];
+    if (2 * idx + 1 < n) {
+        z[2 * idx + 1] = radius * sin(angle);
+        x[2 * idx + 1] = mean[(2 * idx + 1) % dim];
+    }
 }
 """
-
-_CMAES_GENERATE_KERNEL_F32 = r"""
-extern "C" __global__
-void generate_population_f32(
-    float* __restrict__ X,
-    const float* __restrict__ randn_buf,
-    const float* __restrict__ mean,
-    const float* __restrict__ transform,
-    const float* __restrict__ sigma,
-    const int dim,
-    const int total_elements
-) {
-    int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= total_elements) return;
-
-    int agent = idx / dim;
-    int var = idx % dim;
-
-    float val = 0.0;
-    for (int k = 0; k < dim; k++) {
-        val += randn_buf[agent * dim + k] * transform[k * dim + var];
-    }
-    X[idx] = mean[var] + sigma[0] * val;
-}
-"""
+)
 
 
 class CMAESCuda(CMAESTensor):
     """A CMAESCuda class, inherited from CMAESTensor.
 
-    This class offers a highly accelerated GPU-friendly implementation
-    using CuPy RawKernels for CMA-ES Population Generation.
+    CMA-ES for speed on the GPU.
+    * The covariance matrix is factorized by a Cholesky
+    decomposition, which is much cheaper than the eigendecomposition. *
+
+    Nothing is copied to the host during the optimization, and `cupy.random.seed`
+    makes the runs reproducible.
+
+    References:
+        O. Krause, D. R. Arbones and C. Igel.
+        CMA-ES with optimal covariance update and storage complexity.
+        Advances in Neural Information Processing Systems (2016).
+
+        J. K. Salmon, M. A. Moraes, R. O. Dror and D. E. Shaw.
+        Parallel random numbers: As easy as 1, 2, 3.
+        International Conference for High Performance Computing (2011).
 
     """
-
-    # If True, population sampling uses a cuBLAS GEMM (as `CMAESTensor` does)
-    # instead of the Raw Kernel. See `_sample`.
-    use_gemm = False
 
     def __init__(self, params: Optional[Dict[str, Any]] = None, **kwargs) -> None:
         """Initialization method.
@@ -544,11 +671,8 @@ class CMAESCuda(CMAESTensor):
 
         super().__init__(params, **kwargs)
 
-        self._gen_kernel = None
-        self._transform_c = None  # C-contiguous copy of `_transform` for the kernel
-        self._transform_src = (
-            None  # the `_transform` object `_transform_c` was built from
-        )
+        self._factor = None  # Cholesky factor that samples the population
+        self._key = None  # key of the random numbers, stored on the device
 
         logger.info("Class overrided.")
 
@@ -560,65 +684,235 @@ class CMAESCuda(CMAESTensor):
 
         """
 
-        super().compile(space)
+        if not space.env.use_cuda:
+            raise e.ValueError("`CMAESCuda` requires a space with the `cupy` backend")
 
-        xp = space.env.xp
-        dtype = space.env.dtype
+        self._reset(space)
 
-        use_f64 = dtype == xp.float64 or dtype == "float64"
-        if use_f64:
-            self._gen_kernel = xp.RawKernel(
-                _CMAES_GENERATE_KERNEL_F64, "generate_population_f64"
-            )
-        else:
-            self._gen_kernel = xp.RawKernel(
-                _CMAES_GENERATE_KERNEL_F32, "generate_population_f32"
-            )
-
-        self._kernel_N = self.pop_size * self.dim
-        self._block_size = 256
-        self._kernel_grid = (self._kernel_N + self._block_size - 1) // self._block_size
-
-    def _sample(self, space: _SingleObjectiveTensorSpace) -> None:
-        """Samples the next population with the CUDA Raw Kernel.
-
-        The covariance adaptation is inherited from `CMAESTensor._adapt_distribution`.
-        Set the class attribute `use_gemm = True` to sample with a cuBLAS GEMM
-        (the `CMAESTensor` path) instead of the Raw Kernel, which is worth
-        benchmarking for large dimensions: the kernel computes each output element
-        with its own O(dim) loop and does not tile/reuse `transform` across agents.
-        """
-
-        if self.use_gemm:
-            super()._sample(space)
-            return
-
-        xp = self._xp
-        randn_buf = _randn(xp, (self.pop_size, self.dim), self.dtype)
-
-        # The kernel needs a C-contiguous copy of `transform`; it only changes when
-        # the covariance is decomposed, so the copy is refreshed on demand
-        if self._transform_src is not self._transform:
-            self._transform_c = xp.ascontiguousarray(self._transform, dtype=self.dtype)
-            self._transform_src = self._transform
-
-        mean_c = xp.ascontiguousarray(self.mean, dtype=self.dtype)
-
-        sigma_c = xp.asarray(self._sigma, dtype=self.dtype).reshape(1)
-        new_X_c = xp.empty((self.pop_size, self.dim), dtype=self.dtype)
-
-        self._gen_kernel(
-            (self._kernel_grid,),
-            (self._block_size,),
-            (
-                new_X_c,
-                randn_buf,
-                mean_c,
-                self._transform_c,
-                sigma_c,
-                xp.int32(self.dim),
-                xp.int32(self._kernel_N),
-            ),
+        # Builds the kernels with a whole iteration, and then restores the state
+        X, F, sigma = space.X, space.F, self._sigma
+        self._key = self._xp.zeros(2, dtype=np.uint32)
+        space.F = self._xp.arange(self.pop_size, dtype=self.dtype)
+        self._adapt_distribution(space)
+        self._sample(space)
+        cuda.update_best(
+            self._xp,
+            space.X,
+            space.F,
+            self.global_best_position,
+            self.global_best_fit,
         )
 
-        space.X = new_X_c.reshape(space.X.shape)
+        space.X, space.F, self._sigma = X, F, sigma
+        self._reset(space)
+
+    def _reset(self, space: _SingleObjectiveTensorSpace) -> None:
+        """Creates the initial distribution.
+
+        Args:
+            space: A TensorSpace object containing meta-information.
+
+        """
+
+        super().compile(space)
+
+        xp = self._xp
+        real = np.dtype(self.dtype).type
+
+        # Only used by `CMAESTensor`
+        self.C_invsqrt = self.B_ret = self.D_ret = self._transform = None
+
+        self._sigma = xp.asarray(self._sigma, dtype=self.dtype).reshape(())
+        self._factor = xp.eye(self.dim, dtype=self.dtype)
+        self._sqrt_weights = xp.sqrt(self.weights)
+
+        # The rank-one update is an additional row of the rank-mu one. -> `c_mu` is null
+        # when a single agent is selected, so it needs a floor
+        eps = np.finfo(self.dtype).eps
+        rate = max(self.c_mu, eps * self.c_1)
+        self._rank_one_scale = math.sqrt(self.c_1 / rate)
+        self._rate = xp.asarray(rate, dtype=self.dtype)
+        self._one = xp.ones((), dtype=self.dtype)
+        self._jitter = real(self.dim * eps)
+
+        # A new run draws a new key, so it depends on the seed of `cupy.random`
+        self._key = None
+
+    def _run(self, name: str, n_threads: int, *args) -> None:
+        """Launches a kernel.
+
+        Args:
+            name: Name of the kernel.
+            n_threads: Number of threads that have work to do.
+            args: Arguments of the kernel.
+
+        """
+
+        options = (
+            f"-DREAL={cuda.real_type(self.dtype)}",
+            f"-DBLOCK={cuda.BLOCK_SIZE}",
+        )
+        kernel = cuda.get_kernel(self._xp, _CMAES_KERNELS_SRC, name, options)
+        cuda.launch(kernel, n_threads, *args)
+
+    def evaluate(self, space: _SingleObjectiveTensorSpace, function: Function) -> None:
+        """Evaluates the search space according to the objective function.
+
+        Args:
+            space: A TensorSpace object that will be evaluated.
+            function: A Function object that will be used as the objective function.
+        """
+
+        xp = self._xp
+
+        space.F = function(space.X, xp)
+        if space.F.shape != space.X.shape[:1]:
+            raise e.SizeError(
+                f"`function` should return an array of shape {space.X.shape[:1]}, "
+                f"but returned {space.F.shape}. The population has shape "
+                f"{space.X.shape}, so its reductions should use `axis=(1, 2)`"
+            )
+
+        self.global_best_position, self.global_best_fit = cuda.update_best(
+            xp,
+            xp.ascontiguousarray(space.X, dtype=self.dtype),
+            xp.ascontiguousarray(space.F, dtype=self.dtype),
+            self.global_best_position,
+            self.global_best_fit,
+        )
+
+        space.best_agent.position = self.global_best_position.reshape(
+            space.best_agent.position.shape
+        )
+        space.best_agent.fit = self.global_best_fit
+        space.best_agent.ts = int(time.time())
+
+    def _adapt_distribution(self, space: _SingleObjectiveTensorSpace) -> None:
+        """Updates mean, evolution paths, covariance matrix and step size.
+
+        Args:
+            space: Space containing the evaluated population.
+        """
+
+        from cupy import cublas
+        from cupyx.scipy.linalg import solve_triangular
+
+        xp = self._xp
+        self.iteration += 1
+
+        # Selected steps, and the row of the rank-one update
+        rows = xp.empty((self.mu + 1, self.dim), dtype=self.dtype)
+        self._run(
+            "select_steps",
+            self.mu * self.dim,
+            xp.ascontiguousarray(space.X, dtype=self.dtype),
+            xp.argsort(space.F),
+            self.mean,
+            self._sigma,
+            self._sqrt_weights,
+            rows,
+            np.int32(self.mu),
+            np.int32(self.dim),
+        )
+        step = self._sqrt_weights @ rows[: self.mu]
+        white_step = solve_triangular(
+            self._factor, step, lower=True, check_finite=False
+        )
+
+        h_limit = self._h_threshold * math.sqrt(
+            1 - (1 - self.c_sigma) ** (2 * self.iteration)
+        )
+        sigma = xp.empty((), dtype=self.dtype)
+        decay = xp.empty((), dtype=self.dtype)
+        self._run(
+            "update_paths",
+            cuda.BLOCK_SIZE,
+            step,
+            white_step,
+            self.mean,
+            self.p_sigma,
+            self.p_c,
+            rows[self.mu],
+            self._sigma,
+            sigma,
+            decay,
+            np.float64(self.c_sigma),
+            np.float64(self._sqrt_cs),
+            np.float64(self.c_c),
+            np.float64(self._sqrt_cc),
+            np.float64(self.c_1),
+            np.float64(self.c_mu),
+            np.float64(h_limit),
+            np.float64(self.chi_n),
+            np.float64(self._sigma_rate),
+            np.float64(self._rank_one_scale),
+            np.int32(self.dim),
+        )
+        self._sigma = sigma
+
+        # C = decay * C + c_mu * rows.T @ rows
+        cublas.gemm("T", "N", rows, rows, out=self.C, alpha=self._rate, beta=decay)
+
+        if self.iteration % self.decomp_per_iter == 0:
+            self._decompose()
+
+    def _decompose(self) -> None:
+        """Updates the Cholesky factor of the covariance matrix."""
+
+        from cupyx import errstate
+
+        xp = self._xp
+
+        with errstate(linalg="ignore"):
+            factor = xp.linalg.cholesky(self.C)
+
+        valid = xp.empty((), dtype=np.int32)
+        self._run(
+            "check_factor",
+            cuda.BLOCK_SIZE,
+            factor,
+            self.C,
+            valid,
+            self._jitter,
+            np.int32(self.dim),
+        )
+        self._run(
+            "copy_factor",
+            self.dim**2,
+            factor,
+            valid,
+            self._factor,
+            np.int32(self.dim),
+        )
+
+    def _sample(self, space: _SingleObjectiveTensorSpace) -> None:
+        """Samples the next population: mean + sigma * (Z @ factor.T).
+
+        Args:
+            space: Space whose population is replaced.
+
+        """
+
+        from cupy import cublas
+
+        xp = self._xp
+
+        if self._key is None:
+            self._key = cuda.random_key(xp)
+
+        Z = xp.empty((self.pop_size, self.dim), dtype=self.dtype)
+        X = xp.empty((self.pop_size, self.dim), dtype=self.dtype)
+        self._run(
+            "draw_normals",
+            (Z.size + 1) // 2,
+            Z,
+            X,
+            self.mean,
+            self._key,
+            np.uint32(self.iteration),
+            np.int32(self.pop_size),
+            np.int32(self.dim),
+        )
+        cublas.gemm("N", "T", Z, self._factor, out=X, alpha=self._sigma, beta=self._one)
+
+        space.X = X.reshape(space.X.shape)
