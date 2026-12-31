@@ -48,5 +48,5 @@ If you are choosing a method, prefer established ones, such as `DE`, `CMAES`, `L
 
 Some optimizers provide vectorized versions that update the whole population at once and can run on GPU:
 
-* **`*Tensor`**: Vectorized implementations that require a tensorized space (e.g., `PSOTensor`, `CMAESTensor`, `LSHADETensor`, `LSRTDETensor`, `NSGA2Tensor`, `MOEADTensor`, `RVEATensor`).
-* **`*Cuda`**: Implementations tailored for CuPy execution (e.g., `PSOCuda`, `CMAESCuda`, `RVEACuda`).
+* **`*Tensor`**: Vectorized implementations that require a tensorized space (e.g., `PSOTensor`, `CMAESTensor`, `DETensor`, `LSHADETensor`, `LSRTDETensor`, `NSGA2Tensor`, `MOEADTensor`, `RVEATensor`).
+* **`*Cuda`**: Implementations tailored for CuPy execution (e.g., `PSOCuda`, `CMAESCuda`, `DECuda`, `RVEACuda`).

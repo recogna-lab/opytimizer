@@ -12,6 +12,7 @@ from opytimizer.optimizers.single_objective.evolutionary import (
     BEACOPTensor,
     BEATensor,
     CMAESTensor,
+    DETensor,
     LSHADETensor,
     LSRTDETensor,
 )
@@ -84,6 +85,7 @@ def test_hyper_complex_tensor(env, n_objectives, n_dimensions):
         BEACOPTensor,
         BEATensor,
         CMAESTensor,
+        DETensor,
         LSHADETensor,
         LSRTDETensor,
         NSGA2Tensor,

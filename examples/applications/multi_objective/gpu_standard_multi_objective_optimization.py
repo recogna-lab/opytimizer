@@ -11,18 +11,18 @@ from opytimizer.utils.reference_vectors import das_dennis
 from opytimizer.visualization.visualizer import plot_agents, plot_pareto_front_evolution
 
 
+# The whole population is evaluated at once, so `x` has shape
+# (n_agents, n_variables, n_dimensions), and DTLZ1 uses a single dimension
 def dtlz1(x: cp.ndarray) -> cp.ndarray:
-    k = x[:, 2:].shape[1]
+    x1, x2, xm = x[:, 0, 0], x[:, 1, 0], x[:, 2:]
     g = 100.0 * (
-        k
-        + cp.sum(
-            (x[:, 2:] - 0.5) ** 2 - cp.cos(20.0 * cp.pi * (x[:, 2:] - 0.5)), axis=1
-        )
+        xm.shape[1]
+        + cp.sum((xm - 0.5) ** 2 - cp.cos(20.0 * cp.pi * (xm - 0.5)), axis=(1, 2))
     )
 
-    f1 = 0.5 * x[:, 0] * x[:, 1] * (1.0 + g)
-    f2 = 0.5 * x[:, 0] * (1.0 - x[:, 1]) * (1.0 + g)
-    f3 = 0.5 * (1.0 - x[:, 0]) * (1.0 + g)
+    f1 = 0.5 * x1 * x2 * (1.0 + g)
+    f2 = 0.5 * x1 * (1.0 - x2) * (1.0 + g)
+    f3 = 0.5 * (1.0 - x1) * (1.0 + g)
 
     return cp.column_stack((f1, f2, f3))
 

@@ -48,7 +48,7 @@ opt = Opytimizer(space=my_search_space, optimizer=my_pso, function=my_func)
 opt.start(stopping_criteria=stopping_criteria)
 ```
 
-Any callable that receives the whole population (shape `(n_agents, n_variables)`) and returns one value per agent works as well, e.g., `lambda x: cp.sum(cp.square(x), axis=1)`.
+Any callable that receives the whole population and returns one value per agent works as well. The population has shape `(n_agents, n_variables, n_dimensions)`, where `n_dimensions` is 1 except in [hyper-complex spaces](hyper-complex-optimization.md), so reductions should cover the last two axes, e.g., `lambda x: cp.sum(cp.square(x), axis=(1, 2))`.
 
 ## Reducing Host-Side Overhead
 

@@ -180,7 +180,7 @@ No optimizer is the best one for every problem, but these are reasonable startin
 | 2 or 3 objectives | `NSGA2`, `SPEA2`, `MOEAD` | [Multi-objective optimization](https://recogna-lab.github.io/opytimizer/docs/guides/multi-objective-optimization) |
 | More than 3 objectives | `NSGA3`, `RVEA`, `KnEA` | [Decomposition](https://recogna-lab.github.io/opytimizer/docs/guides/multi-objective-decomposition) |
 | Formulas and programs | `GP`, `GSGP` | [Genetic Programming](https://recogna-lab.github.io/opytimizer/docs/guides/genetic-programming) |
-| Large populations on the GPU | `PSOTensor`, `LSHADETensor`, `NSGA2Tensor` | [GPU acceleration](https://recogna-lab.github.io/opytimizer/docs/guides/gpu-acceleration) |
+| Large populations on the GPU | `PSOTensor`, `DECuda`, `LSHADETensor`, `NSGA2Tensor` | [GPU acceleration](https://recogna-lab.github.io/opytimizer/docs/guides/gpu-acceleration) |
 
 ## A note on metaphor-based algorithms
 
