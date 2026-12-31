@@ -66,4 +66,8 @@ stop_criterion = MaxIterations(MAX_GEN)
 opy.start(stopping_criteria=stop_criterion)
 ```
 
+`MOEADCuda` accepts the same arguments and is faster, but it requires CuPy. It runs the mating selection, the crossover, the mutation and the replacement of the neighbors in hand-written CUDA kernels. These kernels cover `SBXCrossoverTensor`, `PolynomialMutationTensor` and the aggregation functions of `opytimizer.math.aggregation`; with any other operator or aggregation function, that step runs as in `MOEADTensor`.
+
+Both classes create the offspring of all subproblems at once, whereas `MOEAD` updates the neighborhood after each offspring. They trade this steady-state behavior for speed, so their results may differ from those of `MOEAD` for the same number of evaluations.
+
 The true Pareto front of DTLZ1, returned by `problem.pareto_front()` as a CuPy array, can be passed straight to a metric to track the quality of the front found on the GPU, e.g., `opy.start(stop_criterion, metrics=[IGD(problem.pareto_front())], metrics_every=10)` (with `from opytimizer.math.metrics import IGD`). See [Benchmark Problems](benchmark-problems.md) for more examples.

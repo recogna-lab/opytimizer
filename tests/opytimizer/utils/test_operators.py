@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 import opytimizer.utils.exception as e
+from opytimizer.core import Environment
 from opytimizer.core.agent import Agent
 from opytimizer.utils.operators import (
     ArithmeticCrossover,
@@ -9,7 +10,9 @@ from opytimizer.utils.operators import (
     GaussianMutation,
     OnePointCrossover,
     PolynomialMutation,
+    PolynomialMutationTensor,
     SBXCrossover,
+    SBXCrossoverTensor,
 )
 
 
@@ -168,3 +171,101 @@ def test_polynomial_mutation():
 
     with pytest.raises(e.ValueError):
         mutation.eta = -1
+
+
+def _cupy_or_skip():
+    cp = pytest.importorskip("cupy")
+    try:
+        if cp.cuda.runtime.getDeviceCount() == 0:
+            pytest.skip("no CUDA device")
+    except Exception:
+        pytest.skip("no CUDA device")
+
+    return cp
+
+
+def _tensor_parents(shape, seed=0):
+    rng = np.random.default_rng(seed)
+    lb, ub = np.array([-1.0, 0.0, 2.0]), np.array([1.0, 5.0, 2.0])
+    scale = (ub - lb)[:, None]
+    X1, X2 = (lb[:, None] + rng.random(shape) * scale for _ in range(2))
+    X2[::4] = X1[::4]
+
+    return X1, X2, lb, ub
+
+
+def _share_random_numbers(monkeypatch, cp):
+    """`cupy.random.random` draws the same numbers as `numpy.random.random`."""
+
+    monkeypatch.setattr(
+        cp.random,
+        "random",
+        lambda size=None, dtype=float: cp.asarray(np.random.random(size), dtype),
+    )
+
+
+@pytest.mark.parametrize("n_dimensions", [1, 4])
+@pytest.mark.parametrize("n_offspring", [1, 2])
+@pytest.mark.parametrize("rate", [1.0, 0.5])
+def test_sbx_crossover_tensor_fused(monkeypatch, n_dimensions, n_offspring, rate):
+    cp = _cupy_or_skip()
+    _share_random_numbers(monkeypatch, cp)
+    X1, X2, lb, ub = _tensor_parents((40, 3, n_dimensions))
+
+    children = []
+    for backend, xp in (("numpy", np), ("cupy", cp)):
+        np.random.seed(0)
+        crossover = SBXCrossoverTensor(
+            Environment(backend, "float64"), rate=rate, n_offspring=n_offspring
+        )
+        output = crossover(*(xp.asarray(x) for x in (X1, X2, lb, ub)))
+        output = output if n_offspring == 2 else (output,)
+        assert len(output) == n_offspring
+        children.append([cp.asnumpy(c) for c in output])
+
+    np.testing.assert_allclose(children[0], children[1], rtol=1e-12)
+    assert np.any(children[0][0] != X1)
+
+
+@pytest.mark.parametrize("n_dimensions", [1, 4])
+def test_polynomial_mutation_tensor_fused(monkeypatch, n_dimensions):
+    cp = _cupy_or_skip()
+    _share_random_numbers(monkeypatch, cp)
+    X, _, lb, ub = _tensor_parents((40, 3, n_dimensions))
+
+    mutants = []
+    for backend, xp in (("numpy", np), ("cupy", cp)):
+        np.random.seed(0)
+        mutation = PolynomialMutationTensor(Environment(backend, "float64"), rate=0.5)
+        mutants.append(cp.asnumpy(mutation(*(xp.asarray(x) for x in (X, lb, ub)))))
+
+    np.testing.assert_allclose(mutants[0], mutants[1], rtol=1e-12)
+    assert np.any(mutants[0] != X)
+
+
+def test_fused_operators_keep_dtype():
+    cp = _cupy_or_skip()
+    env = Environment("cupy", "float32")
+    X1, X2, lb, ub = (cp.asarray(x) for x in _tensor_parents((40, 3, 1)))
+    X1, X2 = X1.astype("float32"), X2.astype("float32")
+
+    for child in SBXCrossoverTensor(env)(X1, X2, lb, ub):
+        assert child.dtype == np.float32
+
+    assert PolynomialMutationTensor(env)(X1, lb, ub).dtype == np.float32
+
+
+def test_sbx_crossover_tensor_single_child():
+    env = Environment("numpy", "float64")
+    X1, X2 = np.full((20000, 1, 1), 0.4), np.full((20000, 1, 1), 0.6)
+    lb, ub = np.zeros(1), np.ones(1)
+
+    np.random.seed(0)
+    child = SBXCrossoverTensor(env, n_offspring=1)(X1, X2, lb, ub)
+    pair, _ = SBXCrossoverTensor(env)(X1, X2, lb, ub)
+
+    # The single child follows the distribution of the first child of a pair
+    for threshold in (0.39, 0.4, 0.5, 0.6, 0.61):
+        assert np.mean(child <= threshold) == pytest.approx(
+            np.mean(pair <= threshold), abs=0.02
+        )

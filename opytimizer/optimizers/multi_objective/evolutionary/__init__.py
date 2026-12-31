@@ -9,6 +9,7 @@ from opytimizer.optimizers.multi_objective.evolutionary.moead import (
     MOEAD_CMAES,
     MOEAD_DE,
     MOEAD_OnePlusOneCMA,
+    MOEADCuda,
     MOEADTensor,
 )
 from opytimizer.optimizers.multi_objective.evolutionary.nsga2 import NSGA2, NSGA2Tensor

@@ -37,7 +37,9 @@ Every mutation operator has a **`rate`** parameter, which defines the probabilit
 
 Each operator has a tensorized counterpart (e.g., `SBXCrossoverTensor`, `PolynomialMutationTensor`), which processes the whole population at once and receives an `Environment` to run on CPU or GPU.
 
-Tensorized optimizers (`NSGA2Tensor`, `MOEADTensor`, `RVEATensor` and `RVEACuda`) bind their operators to the environment of the space when they are compiled, so their default operators work on both NumPy and CuPy spaces.
+Tensorized optimizers (`NSGA2Tensor`, `MOEADTensor`, `MOEADCuda`, `RVEATensor` and `RVEACuda`) bind their operators to the environment of the space when they are compiled, so their default operators work on both NumPy and CuPy spaces.
+
+On CuPy, `SBXCrossoverTensor` and `PolynomialMutationTensor` run as a single fused kernel each, in the precision of the population. `SBXCrossoverTensor` also accepts `n_offspring=1`, which returns a single child per pair of parents instead of two, for half of the computation. `MOEADTensor` and `MOEADCuda` use only one child per subproblem and select this option by themselves.
 
 ## Offspring Size
 

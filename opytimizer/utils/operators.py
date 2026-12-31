@@ -1,4 +1,5 @@
 import copy
+import functools
 from abc import ABC, abstractmethod
 from typing import Any, List, Tuple, Union
 
@@ -8,6 +9,7 @@ from typing_extensions import Literal
 import opytimizer.utils.exception as e
 from opytimizer.core import Environment
 from opytimizer.core.agent import Agent
+from opytimizer.utils.cuda import VARIATION_SRC
 
 # HELPER FUNCTIONS
 
@@ -50,6 +52,69 @@ def _stack_bounds(agents: List[Agent]) -> Tuple[np.ndarray, np.ndarray]:
     LB = np.stack([a.lb.ravel() for a in agents])
     UB = np.stack([a.ub.ravel() for a in agents])
     return np.repeat(LB, n_dimensions, axis=1), np.repeat(UB, n_dimensions, axis=1)
+
+
+def _use_fused_kernels(env: Environment, X: Any) -> bool:
+    """Checks if an operator can run as a fused CUDA kernel over `X`."""
+    return env.use_cuda and X.dtype in (np.float32, np.float64)
+
+
+def _cast_bounds(bounds: Any, dtype: Any) -> Any:
+    """Casts boundary tensors, as fused kernels need arrays of a single type."""
+    return bounds.astype(dtype, copy=False) if hasattr(bounds, "astype") else bounds
+
+
+@functools.lru_cache(maxsize=None)
+def _get_variation_kernel(xp: Any, name: str) -> Any:
+    """Returns (and memoizes, per array module) a fused variation operator."""
+    active = """
+        const bool active = gate < rate && gene < gene_rate
+            && fabs(x1 - x2) > (T) 1e-14 && lb != ub;
+    """
+    in_params, out_params, operation = {
+        "sbx_pair": (
+            "T x1, T x2, T lb, T ub, T gate, T gene, T u, T swap, "
+            "T eta, T rate, T gene_rate",
+            "T c1, T c2",
+            active + """
+            c1 = x1;
+            c2 = x2;
+            if (active) {
+                const T low = sbx_child<T>(x1, x2, lb, ub, eta, u, false);
+                const T high = sbx_child<T>(x1, x2, lb, ub, eta, u, true);
+                c1 = swap <= (T) 0.5 ? high : low;
+                c2 = swap <= (T) 0.5 ? low : high;
+            }
+            """,
+        ),
+        "sbx_single": (
+            "T x1, T x2, T lb, T ub, T gate, T gene, T u, "
+            "T eta, T rate, T gene_rate",
+            "T c1",
+            active + """
+            c1 = active
+                ? sbx_child<T>(x1, x2, lb, ub, eta, u, gene < (T) 0.5 * gene_rate)
+                : x1;
+            """,
+        ),
+        "polynomial": (
+            "T x, T lb, T ub, T gene, T u, T eta, T rate",
+            "T y",
+            """
+            y = gene < rate && lb != ub
+                ? polynomial_mutation<T>(x, lb, ub, eta, u)
+                : x;
+            """,
+        ),
+    }[name]
+
+    return xp.ElementwiseKernel(
+        in_params,
+        out_params,
+        operation,
+        name=f"opytimizer_{name}",
+        preamble=VARIATION_SRC,
+    )
 
 
 # BASE ABSTRACT CLASSES
@@ -102,7 +167,6 @@ class BaseCrossover(ABC):
 
 
 class ContinuousCrossover(BaseCrossover):
-
     """Abstract base class for continuous space CPU crossovers."""
 
     def __init__(self, rate: float, gene_rate: float = 0.5, n_offspring: int = 2):
@@ -621,7 +685,12 @@ class SBXCrossoverTensor:
     """
 
     def __init__(
-        self, env: Environment, eta: int = 20, rate: float = 1.0, gene_rate: float = 0.5
+        self,
+        env: Environment,
+        eta: int = 20,
+        rate: float = 1.0,
+        gene_rate: float = 0.5,
+        n_offspring: int = 2,
     ):
         """Initialization method.
 
@@ -632,6 +701,8 @@ class SBXCrossoverTensor:
             gene_rate: Probability of recombining each variable of a pair. The
                 standard value (0.5) preserves building blocks; recombining every
                 variable (1.0) severely slows down convergence.
+            n_offspring: Number of children per pair of parents (1 or 2). A single
+                child costs half of the computation.
 
         """
 
@@ -639,22 +710,75 @@ class SBXCrossoverTensor:
         self.eta = eta
         self.rate = rate
         self.gene_rate = gene_rate
+        self.n_offspring = n_offspring
 
-    def __call__(self, X1: Any, X2: Any, lb: Any, ub: Any) -> Tuple[Any, Any]:
+    def _single_child(self, X1: Any, X2: Any, lb: Any, ub: Any, gate: Any) -> Any:
+        """Creates one of the two children of each pair, chosen gene by gene."""
+        xp = self.env.xp
+
+        gene = xp.random.random(X1.shape)
+        active = (gene < self.gene_rate) & (xp.abs(X1 - X2) > 1e-14) & (lb != ub)
+        # Half of the recombined genes come from the child near the highest parent
+        highest = gene < 0.5 * self.gene_rate
+
+        y1 = xp.minimum(X1, X2)
+        y2 = xp.maximum(X1, X2)
+        delta = xp.maximum(y2 - y1, 1e-14)
+
+        room = xp.where(highest, ub - y2, y1 - lb)
+        alpha = 2.0 - xp.power(1.0 + 2.0 * room / delta, -(self.eta + 1.0))
+        base = xp.random.random(X1.shape) * alpha
+        base = xp.where(base <= 1.0, base, 1.0 / (2.0 - base))
+        betaq = xp.power(xp.maximum(base, 1e-14), 1.0 / (self.eta + 1.0))
+
+        child = 0.5 * ((y1 + y2) + xp.where(highest, betaq, -betaq) * delta)
+        return xp.where(gate & active, xp.clip(child, lb, ub), X1)
+
+    def _fused_call(self, X1: Any, X2: Any, lb: Any, ub: Any) -> Any:
+        """Runs the operator in a single CUDA kernel, in the precision of `X1`."""
+        xp = self.env.xp.__wrapped__
+        dtype = X1.dtype
+
+        gate = xp.random.random((X1.shape[0],) + (1,) * (X1.ndim - 1), dtype)
+        name, n_draws = ("sbx_single", 2) if self.n_offspring == 1 else ("sbx_pair", 3)
+        draws = [xp.random.random(X1.shape, dtype) for _ in range(n_draws)]
+
+        return _get_variation_kernel(xp, name)(
+            X1,
+            X2.astype(dtype, copy=False),
+            _cast_bounds(lb, dtype),
+            _cast_bounds(ub, dtype),
+            gate,
+            *draws,
+            self.eta,
+            self.rate,
+            self.gene_rate,
+        )
+
+    def __call__(
+        self, X1: Any, X2: Any, lb: Any, ub: Any
+    ) -> Union[Any, Tuple[Any, Any]]:
         """
         Args:
             X1, X2: Coordinate tensors of shape (N, D) or (N, D, K).
             lb, ub: Boundary constraint tensors.
         Returns:
-            Tuple of generated offspring tensors (C1, C2) matching input shapes.
+            Tuple of generated offspring tensors (C1, C2) matching input shapes, or
+            only C1 when `n_offspring` is 1.
         """
         xp = self.env.xp
         pop = X1.shape[0]
         lb = _align_bounds(lb, X1.shape, xp)
         ub = _align_bounds(ub, X1.shape, xp)
 
+        if _use_fused_kernels(self.env, X1):
+            return self._fused_call(X1, X2, lb, ub)
+
         gate_shape = (pop,) + (1,) * (X1.ndim - 1)
         gate = xp.random.random(gate_shape) < self.rate
+
+        if self.n_offspring == 1:
+            return self._single_child(X1, X2, lb, ub, gate)
 
         active = (
             (xp.random.random(X1.shape) < self.gene_rate)
@@ -790,6 +914,18 @@ class PolynomialMutationTensor:
         xp = self.env.xp
         lb = _align_bounds(lb, X.shape, xp)
         ub = _align_bounds(ub, X.shape, xp)
+
+        if _use_fused_kernels(self.env, X):
+            xp = xp.__wrapped__
+            return _get_variation_kernel(xp, "polynomial")(
+                X,
+                _cast_bounds(lb, X.dtype),
+                _cast_bounds(ub, X.dtype),
+                xp.random.random(X.shape, X.dtype),
+                xp.random.random(X.shape, X.dtype),
+                self.eta,
+                self.rate,
+            )
 
         active = (xp.random.random(X.shape) < self.rate) & (lb != ub)
 
