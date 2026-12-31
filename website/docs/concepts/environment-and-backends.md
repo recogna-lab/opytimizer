@@ -25,7 +25,7 @@ Standard spaces store one `Agent` object per solution. Tensorized spaces (`tenso
 
 * Tensorized spaces must be used with tensorized optimizers (`*Tensor`, `*Cuda`).
 * Standard optimizers cannot process tensorized spaces, and vice versa.
-* Objective functions used with tensorized spaces receive the whole population, with shape `(n_agents, n_variables)`, and must return one value per agent.
+* Objective functions used with tensorized spaces receive the whole population, with shape `(n_agents, n_variables, n_dimensions)`, and must return an array of shape `(n_agents,)`, or `(n_agents, n_objectives)` in multi-objective problems. Therefore, reductions should cover the last two axes, e.g., `xp.sum(x**2, axis=(1, 2))`.
 
 ## Benchmark Problems
 

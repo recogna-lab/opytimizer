@@ -10,6 +10,7 @@ from opytimizer.optimizers.single_objective.evolutionary import (
     DE,
     LSHADE,
     LSRTDE,
+    DETensor,
     LSHADETensor,
     LSRTDETensor,
 )
@@ -56,6 +57,7 @@ def _runner(optimizer, function, problem, tensorized=False):
         (LSHADE, False),
         (LSRTDE, False),
         (PSOTensor, True),
+        (DETensor, True),
         (LSHADETensor, True),
         (LSRTDETensor, True),
     ],

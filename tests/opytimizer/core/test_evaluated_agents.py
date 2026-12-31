@@ -9,7 +9,7 @@ import opytimizer.optimizers.single_objective as single_objective
 from opytimizer import Opytimizer
 from opytimizer.core import Function, MaxEvaluations, MaxIterations
 from opytimizer.core.hyperheuristic import HyperHeuristic
-from opytimizer.core.optimizer import Optimizer
+from opytimizer.core.optimizer import Optimizer, TensorizedOptimizer
 from opytimizer.hyperheuristics.selection import SelectionHyperHeuristic
 from opytimizer.optimizers.multi_objective.evolutionary import KnEA
 from opytimizer.optimizers.single_objective.evolutionary import DE, GA, HS, IWO
@@ -28,7 +28,11 @@ def _marking_optimizers():
         for name, cls in inspect.getmembers(
             importlib.import_module(module.name), inspect.isclass
         ):
-            if cls.__module__ == module.name and issubclass(cls, Optimizer):
+            if (
+                cls.__module__ == module.name
+                and issubclass(cls, Optimizer)
+                and not issubclass(cls, TensorizedOptimizer)
+            ):
                 if any(
                     "_mark_evaluated" in inspect.getsource(c.update)
                     for c in cls.__mro__

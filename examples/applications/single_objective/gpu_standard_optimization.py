@@ -6,8 +6,10 @@ from opytimizer.optimizers.single_objective.swarm import PSOCuda
 from opytimizer.spaces import SearchSpace
 
 
+# The whole population is evaluated at once, so `x` has shape
+# (n_agents, n_variables, n_dimensions) and one value per agent is returned
 def no_shifted_sphere(x):
-    return cp.sum(cp.square(x), axis=1)
+    return cp.sum(cp.square(x), axis=(1, 2))
 
 
 n_agents = 60

@@ -11,7 +11,7 @@ from opytimizer.optimizers.single_objective.evolutionary.cmaes import (
     CMAESCuda,
     CMAESTensor,
 )
-from opytimizer.optimizers.single_objective.evolutionary.de import DE
+from opytimizer.optimizers.single_objective.evolutionary.de import DE, DECuda, DETensor
 from opytimizer.optimizers.single_objective.evolutionary.eacop import (
     BEACOP,
     IEACOP,
